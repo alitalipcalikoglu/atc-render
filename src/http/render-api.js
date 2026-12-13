@@ -109,8 +109,8 @@ export class RenderApi {
     });
     const s = this.service;
     const who = new Actor(this.config.actorKeys);
-    const read = { preHandler: ApiKeyAuth.require('read') };
-    const write = { preHandler: ApiKeyAuth.require('write') };
+    const read = { preValidation: ApiKeyAuth.require('read') };
+    const write = { preValidation: ApiKeyAuth.require('write') };
     const name = (/** @type {FastifyRequest} */ r) => /** @type {{ name: string }} */ (r.params).name;
     const target = (/** @type {FastifyRequest} */ r) => ({ type: 'template', id: name(r) });
 
@@ -193,7 +193,7 @@ export class RenderApi {
   /** @param {FastifyInstance} ops */
   #registerMetrics(ops) {
     ops.addHook('onRequest', this.auth.hook);
-    ops.get('/metrics', { logLevel: 'warn', preHandler: ApiKeyAuth.require('read') }, async (_request, reply) => {
+    ops.get('/metrics', { logLevel: 'warn', preValidation: ApiKeyAuth.require('read') }, async (_request, reply) => {
       const st = this.service.stats();
       const c = this.service.counters;
       const label = (/** @type {string} */ v) => v.replace(/[\\"\n]/g, '\\$&');

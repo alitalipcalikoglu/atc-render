@@ -630,7 +630,16 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string }
+            code:
+              type: string
+              description: >-
+                Stable machine-readable error code: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `UNKNOWN_FONT`,
+                `MEDIA_DISABLED` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `TEMPLATE_NOT_FOUND`,
+                `VERSION_NOT_FOUND`, `JOB_NOT_FOUND`, `NOT_FOUND` (unknown route, 404); `TEMPLATE_EXISTS`, `JOB_NOT_READY`,
+                `INVALID_STATE`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS` (409); `DATA_TOO_LARGE`,
+                `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`,
+                `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY` (every drawing thread is held by
+                synchronous renders), `QUEUE_FULL`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502).
             message: { type: string }
             details: {}
     Template:

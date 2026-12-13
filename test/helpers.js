@@ -44,7 +44,7 @@ export async function fakeMedia() {
 
 /** @param {string} mediaUrl @param {Record<string, string>} [overrides] */
 export function testEnv(mediaUrl, overrides = {}) {
-  return { PORT: '0', LOG_LEVEL: 'silent', DB_PATH: ':memory:', RENDER_API_KEYS: `console:${RW_KEY},billing:${READ_KEY}:read,designer:${WRITE_KEY}:write`, MEDIA_URL: mediaUrl, MEDIA_API_KEY: MEDIA_KEY, ...overrides };
+  return { PORT: '0', ALLOW_EPHEMERAL_PORT: 'true', ALLOW_INSECURE_URLS: 'true', LOG_LEVEL: 'silent', DB_PATH: ':memory:', RENDER_API_KEYS: `console:${RW_KEY},billing:${READ_KEY}:read,designer:${WRITE_KEY}:write`, MEDIA_URL: mediaUrl, MEDIA_API_KEY: MEDIA_KEY, ...overrides };
 }
 
 /** @param {string} mediaUrl @param {Record<string, string>} [overrides] @param {{ now?: () => number }} [o] */

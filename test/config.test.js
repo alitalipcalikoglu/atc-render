@@ -17,9 +17,12 @@ test('Config: defaults, roles, optional media', () => {
 test('Config: rejects bad input', () => {
   const bad = (/** @type {Record<string,string>} */ o, /** @type {RegExp} */ re) => assert.throws(() => Config.fromEnv(testEnv('http://127.0.0.1:9', o)), (e) => e instanceof ConfigError && re.test(e.message));
   bad({ RENDER_API_KEYS: '' }, /RENDER_API_KEYS is required/);
-  bad({ RENDER_API_KEYS: `a:${'a'.repeat(40)}:admin` }, /read, write or readwrite/);
+  bad({ RENDER_API_KEYS: `a:${'a'.repeat(40)}:owner` }, /must be one of/);
+  bad({ PORT: '0', ALLOW_EPHEMERAL_PORT: '' }, /ALLOW_EPHEMERAL_PORT/);
+  bad({ ALLOW_INSECURE_URLS: '' }, /ALLOW_INSECURE_URLS/);
+  assert.deepEqual(Config.fromEnv(testEnv('http://127.0.0.1:9', { RENDER_API_KEYS: `ops:${'z'.repeat(40)}:admin` })).apiKeys.map((k) => k.role), ['admin'], 'admin is a role');
   bad({ MEDIA_API_KEY: '' }, /must be set together/);
-  bad({ MEDIA_URL: 'ftp://x' }, /absolute http/);
+  bad({ MEDIA_URL: 'ftp://x' }, /must use https/);
   bad({ MAX_TOTAL_IMAGE_BYTES: '2048', MAX_IMAGE_BYTES: '4096' }, />= MAX_IMAGE_BYTES/);
   bad({ MAX_IMAGE_PIXELS: '10' }, /MAX_IMAGE_PIXELS/);
   bad({ TLS_CERT_PATH: '/c.pem' }, /must be set together/);

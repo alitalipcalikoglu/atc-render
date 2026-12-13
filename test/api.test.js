@@ -109,3 +109,11 @@ test('API: X-Actor names the author only for ACTOR_KEYS keys', async (t) => {
   assert.deepEqual([named.actor, /** @type {any} */ (named.meta)?.via], [{ type: 'admin', id: 'ayse.k' }, 'console'], 'audit names the admin, the key stays in meta.via');
   assert.deepEqual([plain.actor?.type, /** @type {any} */ (plain.meta)?.via], ['apikey', undefined]);
 });
+
+test('contract: the role check runs before body validation', async (t) => {
+  const { app } = await buildApp(media.url);
+  t.after(() => app.close());
+  const denied = await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(READ_KEY), payload: { name: 'not valid!', layout: 'nope' } });
+  assert.equal(denied.statusCode, 403, 'a read key is refused before its invalid body is looked at');
+  assert.equal(denied.json().error.code, 'FORBIDDEN');
+});

@@ -71,7 +71,7 @@ All `/v1/*` routes and `/metrics` need `Authorization: Bearer <secret>`.
 | GET | `/v1/fonts` | read | `{ default: "dejavu", items }`: families a layout can name in `page.font` (`dejavu` itself is accepted and keeps the built-in faces) |
 | GET | `/v1/stats` | read | Templates; last 24 h renders, failures by code, average ms, pages, bytes, stored, per template |
 
-PDF responses carry `content-disposition: attachment`, `content-security-policy: default-src 'none'; sandbox`, `x-render-pages` and `x-render-ms`. Errors are `{ "error": { "code", "message", "details"? } }`: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `UNKNOWN_FONT`, `MEDIA_DISABLED` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `TEMPLATE_NOT_FOUND`, `VERSION_NOT_FOUND`, `JOB_NOT_FOUND` (404); `TEMPLATE_EXISTS`, `JOB_NOT_READY`, `INVALID_STATE` (409); `DATA_TOO_LARGE`, `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY`, `QUEUE_FULL`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502). `RENDER_TIMEOUT_MS` covers the whole render, including the wait for a free drawing thread.
+PDF responses carry `content-disposition: attachment`, `content-security-policy: default-src 'none'; sandbox`, `x-render-pages` and `x-render-ms`. Errors are `{ "error": { "code", "message", "details"? } }`: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `UNKNOWN_FONT`, `MEDIA_DISABLED` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `TEMPLATE_NOT_FOUND`, `VERSION_NOT_FOUND`, `JOB_NOT_FOUND`, `NOT_FOUND` (404); `TEMPLATE_EXISTS`, `JOB_NOT_READY`, `INVALID_STATE`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS` (409); `DATA_TOO_LARGE`, `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY`, `QUEUE_FULL`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502). Full contract: [openapi.yaml](openapi.yaml). `RENDER_TIMEOUT_MS` covers the whole render, including the wait for a free drawing thread.
 
 ## Conventions
 
@@ -89,7 +89,7 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT`, `HOST` | `3015`, `0.0.0.0` | Listen address |
-| `RENDER_API_KEYS` | required | `id:secret[:role]`; role `read` (render), `write` (templates, preview), `readwrite` (default) |
+| `RENDER_API_KEYS` | required | `id:secret[:role]`; the platform roles `read` (render), `write` (templates, preview), `readwrite` (default), `admin` (does everything `readwrite` does). A key without the role gets `403 FORBIDDEN` before the body is validated |
 | `ACTOR_KEYS` | empty | Key ids (the console) that may name the acting person in an `X-Actor` header; records show that name instead of the key id. Ignored for every other key |
 | `MEDIA_URL`, `MEDIA_API_KEY` | empty | atc-media for image blocks by id and `store: true` (both or neither) |
 | `MEDIA_TIMEOUT_MS`, `DOWNLOAD_TTL_SEC` | `10000`, `300` | Per media call; signed URL lifetime for stored renders |

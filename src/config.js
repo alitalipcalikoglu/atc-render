@@ -1,3 +1,4 @@
+import { ApiKeyAuth as CoreApiKeyAuth } from '@atc-web/atc-service-core/auth';
 import { ConfigError, EnvReader, parseApiKeys, parseAudit } from '@atc-web/atc-service-core/config';
 
 /** @typedef {import('./types.js').ApiKey} ApiKey */
@@ -40,10 +41,9 @@ export class Config {
     const keyPath = r.optional('TLS_KEY_PATH');
     if (Boolean(certPath) !== Boolean(keyPath)) throw new ConfigError('TLS_CERT_PATH and TLS_KEY_PATH must be set together');
 
-    const mediaUrl = r.optional('MEDIA_URL').replace(/\/+$/, '');
+    const mediaUrl = r.url('MEDIA_URL'); // https only, http with ALLOW_INSECURE_URLS=true (a local install)
     const mediaKey = r.optional('MEDIA_API_KEY');
     if (Boolean(mediaUrl) !== Boolean(mediaKey)) throw new ConfigError('MEDIA_URL and MEDIA_API_KEY must be set together');
-    if (mediaUrl && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(mediaUrl)) throw new ConfigError('MEDIA_URL must be an absolute http(s) URL');
     if (mediaKey && mediaKey.length < Config.MIN_SECRET_LENGTH) throw new ConfigError(`MEDIA_API_KEY must be at least ${Config.MIN_SECRET_LENGTH} characters`);
 
     const maxImageBytes = r.integer('MAX_IMAGE_BYTES', 2_097_152, { min: 1_024 });
@@ -52,7 +52,7 @@ export class Config {
 
     const apiKeys = Config.#parseApiKeys(r.required('RENDER_API_KEYS'));
     return new Config({
-      port: r.integer('PORT', 3015, { min: 0, max: 65535 }),
+      port: r.port('PORT', 3015),
       host: r.optional('HOST') || '0.0.0.0',
       logLevel: r.optional('LOG_LEVEL') || 'info',
       trustProxy: r.boolean('TRUST_PROXY', false),
@@ -102,7 +102,7 @@ export class Config {
 
   /** @param {string} raw @returns {ApiKey[]} */
   static #parseApiKeys(raw) {
-    return parseApiKeys(raw, 'RENDER_API_KEYS', { roles: ['read', 'write', 'readwrite'], minSecretLength: Config.MIN_SECRET_LENGTH, roleErrorMessage: () => 'must be read, write or readwrite' })
+    return parseApiKeys(raw, 'RENDER_API_KEYS', { roles: [...CoreApiKeyAuth.ROLES], minSecretLength: Config.MIN_SECRET_LENGTH })
       .map(({ id, secret, role }) => ({ id, secret, role: /** @type {KeyRole} */ (role) }));
   }
 }

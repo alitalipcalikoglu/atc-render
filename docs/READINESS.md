@@ -18,14 +18,16 @@ files. Fonts (DejaVu) are vendored in `fonts/`.
 ## Persistence
 SQLite at `DB_PATH` (`./data/render.db`; Docker `/data/render.db`): `templates`,
 `template_versions` (immutable rows, pruned beyond `MAX_VERSIONS`), `renders` (one row per render
-attempt for stats, pruned after `RENDER_LOG_DAYS`). Migrations by `user_version`, snapshot before
-upgrading an existing file, no down migrations.
+attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 3 so far (v1 the
+template and render tables, v2 the `jobs` table, v3 the `jobs` rebuild for the cancelled state), by
+`user_version`, snapshot before upgrading an existing file, no down migrations.
 
 ## Health endpoint
 `GET /health`: `{ status: 'ok' }`, no I/O.
 
 ## Readiness endpoint
-`GET /ready`: `db.ping()` cached 10 s. Media is not probed.
+`GET /ready`: `db.ping()` cached 10 s. Media is not probed. A failure answers `503 { status: 'unavailable',
+error: 'a dependency is not ready' }` and logs the cause (never returned: the route needs no credentials).
 
 ## Graceful shutdown
 `SIGTERM`/`SIGINT`: stop the retention timer → HTTP drains (in-flight renders finish, bounded by
