@@ -503,6 +503,37 @@ paths:
         "404": { description: "`JOB_NOT_FOUND`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "409": { description: "`JOB_NOT_READY`: queued, running, failed, or stored in media (`details.fileId`).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
 
+  /v1/renders/{id}/url:
+    get:
+      operationId: atc-render.jobs.url
+      summary: A freshly signed media URL for a job whose PDF is in atc-media
+      x-required-role: read
+      description: >
+        For a succeeded job whose PDF was stored in atc-media (`store: true`, or a PDF larger than
+        `RENDER_INLINE_MAX_BYTES`): signs a new URL valid `DOWNLOAD_TTL_SEC` and keeps it on the job.
+        The URL in the job view expires; call this instead of asking atc-media yourself.
+      tags: [jobs]
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/JobId" } }
+      responses:
+        "200":
+          description: The signed URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fileId, url, expiresAt]
+                properties:
+                  fileId: { type: string }
+                  url: { type: string, format: uri }
+                  expiresAt: { type: [string, "null"], format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "`JOB_NOT_FOUND`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`JOB_NOT_READY` (not succeeded) or `INVALID_STATE` (the PDF is kept here: use `/pdf`).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "502": { $ref: "#/components/responses/MediaError" }
+
   /v1/stats:
     get:
       operationId: atc-render.stats.get
@@ -615,7 +646,7 @@ components:
           properties: { code: { type: string }, message: { type: string } }
         result:
           type: [object, "null"]
-          description: "Succeeded only: `{ download }` (GET it with the same key) or, with store, `{ fileId, url, expiresAt }` (the URL expires after DOWNLOAD_TTL_SEC; sign a new one in media)."
+          description: "Succeeded only: `{ download }` (GET it with the same key) or, with store, `{ fileId, url, expiresAt }` (the URL expires after DOWNLOAD_TTL_SEC; `GET /v1/renders/{id}/url` signs a new one). A PDF over RENDER_INLINE_MAX_BYTES is stored in media even without store."
           properties:
             download: { type: string }
             fileId: { type: string }

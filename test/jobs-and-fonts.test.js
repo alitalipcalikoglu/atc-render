@@ -26,7 +26,7 @@ const layout = { blocks: [{ type: 'heading', text: 'Fatura {{no}}' }, { type: 't
 async function system(env = {}, o = {}) {
   const t = await buildApp(media.url, env);
   if (o.fonts) t.renderer.fonts = o.fonts;
-  const jobs = new JobRunner({ jobs: new JobStore(t.db), service: t.service, log: { error: () => {} }, options: { jobConcurrency: t.config.limits.jobConcurrency, queueMax: t.config.limits.queueMax, jobRetentionMs: 3_600_000, maxDataBytes: t.config.limits.maxDataBytes } });
+  const jobs = new JobRunner({ jobs: new JobStore(t.db), service: t.service, log: { error: () => {} }, options: { jobConcurrency: t.config.limits.jobConcurrency, queueMax: t.config.limits.queueMax, jobRetentionMs: 3_600_000, maxDataBytes: t.config.limits.maxDataBytes, inlineMaxBytes: t.config.limits.inlineMaxBytes } });
   await t.app.close();
   const { RenderApi } = await import('../src/http/render-api.js');
   const app = await new RenderApi({ ...t, jobs, version: '0.0.0' }).build();
@@ -42,7 +42,10 @@ test('config: job limits and FONTS_DIR', () => {
   assert.equal(c.limits.jobConcurrency, 1);
   assert.equal(c.limits.queueMax, 100);
   assert.equal(c.fontsDir, null);
-  assert.throws(() => Config.fromEnv(testEnv(media.url, { RENDER_CONCURRENCY: '2', RENDER_JOB_CONCURRENCY: '3' })), /must not exceed/);
+  assert.throws(() => Config.fromEnv(testEnv(media.url, { RENDER_CONCURRENCY: '2', RENDER_JOB_CONCURRENCY: '3' })), /must be lower than RENDER_CONCURRENCY/);
+  assert.throws(() => Config.fromEnv(testEnv(media.url, { RENDER_CONCURRENCY: '2', RENDER_JOB_CONCURRENCY: '2' })), /must be lower than RENDER_CONCURRENCY/, 'jobs may not take every slot: synchronous renders keep one');
+  assert.equal(c.limits.inlineMaxBytes, 8_388_608);
+  assert.throws(() => Config.fromEnv(testEnv(media.url, { RENDER_INLINE_MAX_BYTES: '1000' })), /RENDER_INLINE_MAX_BYTES/);
 });
 
 test('FontCatalog: families, fallbacks, reserved names, broken files', () => {
@@ -178,5 +181,36 @@ test('JobRunner: crash recovery requeues running jobs; BUSY requeues instead of 
   assert.equal(jobs.purge(), 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM jobs').get()?.n, 0);
   await jobs.stop();
+  await app.close();
+});
+
+test('async renders: a stored PDF gets a fresh signed URL on demand; a PDF over RENDER_INLINE_MAX_BYTES goes to media without store', async () => {
+  const { app, jobs } = await system({ RENDER_INLINE_MAX_BYTES: '65536' });
+  const rows = Array.from({ length: 600 }, (_, i) => ({ a: `row ${i} Çağrı Öztürk İzmir` }));
+  await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(RW_KEY), payload: { name: 'big', layout: { blocks: [{ type: 'table', columns: [{ header: 'A', value: '{{a}}' }], rows: 'rows' }] } } });
+  await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(RW_KEY), payload: { name: 'small', layout } });
+  const big = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'big', data: { rows } } })).json().job;
+  const small = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'small', data: { no: 1 } } })).json().job;
+  await settle(jobs);
+  const doneBig = (await app.inject({ url: `/v1/renders/${big.id}`, headers: bearer(RW_KEY) })).json().job;
+  assert.equal(doneBig.status, 'succeeded', JSON.stringify(doneBig));
+  assert.ok(doneBig.bytes > 65_536, `${doneBig.bytes} bytes`);
+  assert.match(doneBig.result.fileId, /^up/, 'stored in media although store was false');
+  const doneSmall = (await app.inject({ url: `/v1/renders/${small.id}`, headers: bearer(RW_KEY) })).json().job;
+  assert.deepEqual(doneSmall.result, { download: `/v1/renders/${small.id}/pdf` }, 'a small PDF stays inline');
+  const seen = media.state.seen.length;
+  const url = await app.inject({ url: `/v1/renders/${big.id}/url`, headers: bearer(READ_KEY) });
+  assert.equal(url.statusCode, 404, 'another key cannot sign it');
+  const fresh = await app.inject({ url: `/v1/renders/${big.id}/url`, headers: bearer(RW_KEY) });
+  assert.equal(fresh.statusCode, 200, fresh.body);
+  assert.deepEqual(Object.keys(fresh.json()), ['fileId', 'url', 'expiresAt']);
+  assert.equal(fresh.json().fileId, doneBig.result.fileId);
+  assert.ok(media.state.seen.slice(seen).some((l) => l.startsWith(`POST /v1/files/${doneBig.result.fileId}/urls`)), 'signed again in media');
+  const inline = await app.inject({ url: `/v1/renders/${small.id}/url`, headers: bearer(RW_KEY) });
+  assert.deepEqual([inline.statusCode, inline.json().error.code], [409, 'INVALID_STATE']);
+  await jobs.stop();
+  const waiting = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'small' } })).json().job;
+  const notReady = await app.inject({ url: `/v1/renders/${waiting.id}/url`, headers: bearer(RW_KEY) });
+  assert.deepEqual([notReady.statusCode, notReady.json().error.code], [409, 'JOB_NOT_READY']);
   await app.close();
 });

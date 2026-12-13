@@ -56,7 +56,21 @@ With `"store": true` the finished PDF goes to atc-media as a private file and th
 "result": { "fileId": "8a4e…", "url": "https://media.example.com/files/8a4e…/original?exp=…&sig=…", "expiresAt": "2026-10-16T08:05:12.000Z" }
 ```
 
-The URL expires after `DOWNLOAD_TTL_SEC`; later, ask atc-media for a new one with `POST /v1/files/<fileId>/urls`.
+The URL expires after `DOWNLOAD_TTL_SEC`. Ask for a fresh one later (same key, role `read`):
+
+```bash
+curl "$RENDER/v1/renders/rnd_mv7q2b1k9c4e7a0d3f6b2e81/url" -H "Authorization: Bearer $KEY"
+```
+
+```json
+{ "fileId": "8a4e…", "url": "https://media.example.com/files/8a4e…/original?exp=…&sig=…", "expiresAt": "2026-10-16T09:41:03.000Z" }
+```
+
+The new URL is kept on the job too. A job whose PDF is kept here answers `409 INVALID_STATE` (download it from `/pdf`); a job that has not succeeded answers `409 JOB_NOT_READY`; media down is `502 MEDIA_ERROR`.
+
+### Big PDFs go to media automatically
+
+With media configured, a job PDF larger than `RENDER_INLINE_MAX_BYTES` (8 MiB by default) is stored in atc-media even without `"store": true`: the job's `result` then carries `fileId` and `url` like a stored job, and `/pdf` answers `409 JOB_NOT_READY` with `details.fileId`. This keeps large documents out of the SQLite file. Without media, every PDF stays inline (at most `MAX_PDF_BYTES`).
 
 ## List
 
@@ -78,7 +92,7 @@ Only a `queued` job is cancelled (`{ job }` with `status: "cancelled"`); a job a
 
 ## Limits and retention
 
-- `RENDER_JOB_CONCURRENCY` (default 1) jobs are drawn at once; each takes one of the `RENDER_CONCURRENCY` slots, so synchronous renders always keep the rest. When synchronous renders hold every slot, a job waits and retries; it does not fail.
+- `RENDER_JOB_CONCURRENCY` (default 1) jobs are drawn at once; each takes one of the `RENDER_CONCURRENCY` slots and the setting must be lower than `RENDER_CONCURRENCY` (startup refuses otherwise), so synchronous renders always keep at least one slot. When synchronous renders hold every slot, a job waits and retries; it does not fail.
 - `RENDER_QUEUE_MAX` (default 100) queued plus running jobs; above that `POST /v1/renders` answers `429 QUEUE_FULL`.
 - Finished jobs, including their PDFs, are deleted `RENDER_JOB_HOURS` (default 24) after they finish, by the hourly retention pass. Download or store before then.
 - Jobs are in SQLite: a restart re-queues jobs that were running. Run one instance per database; two instances on one file would both draw the queue.

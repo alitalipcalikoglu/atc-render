@@ -16,7 +16,7 @@ export class JobRunner {
    * @param {object} deps
    * @param {import('../store/job-store.js').JobStore} deps.jobs
    * @param {import('./render-service.js').RenderService} deps.service
-   * @param {{ jobConcurrency: number, queueMax: number, jobRetentionMs: number, maxDataBytes: number }} deps.options
+   * @param {{ jobConcurrency: number, queueMax: number, jobRetentionMs: number, maxDataBytes: number, inlineMaxBytes?: number }} deps.options  `inlineMaxBytes`: a bigger PDF goes to media even without `store` (when media is configured).
    * @param {{ error: (obj: object, msg: string) => void }} deps.log
    * @param {() => number} [deps.now]
    */
@@ -90,6 +90,23 @@ export class JobRunner {
     return { pdf, filename: j.filename, pages: Number(j.pages) };
   }
 
+  /**
+   * A fresh signed URL for a job whose PDF was stored in media: the one kept on the job expires after
+   * DOWNLOAD_TTL_SEC. The new URL is kept on the job too.
+   * @param {string} id @param {string} owner
+   * @returns {Promise<{ fileId: string, url: string, expiresAt: string|null }>}
+   */
+  async url(id, owner) {
+    const j = this.get(id, owner);
+    if (j.status !== 'succeeded') throw new RenderError('JOB_NOT_READY', `the job is ${j.status}`, { status: j.status });
+    if (!j.file_id) throw new RenderError('INVALID_STATE', 'the PDF is kept by this service; download it from /v1/renders/:id/pdf', { download: `/v1/renders/${j.id}/pdf` });
+    const media = this.service.media;
+    if (!media) throw new RenderError('MEDIA_DISABLED', 'signing a stored PDF needs MEDIA_URL and MEDIA_API_KEY');
+    const signed = await media.signed(j.file_id, this.service.limits.downloadTtlSec);
+    this.jobs.resign(j.id, signed.url, signed.expiresAt ? Date.parse(signed.expiresAt) : null);
+    return { fileId: j.file_id, url: signed.url, expiresAt: signed.expiresAt };
+  }
+
   /** Start queued jobs while there is room. */
   pump() {
     while (!this.stopped && this.running < this.options.jobConcurrency) {
@@ -110,7 +127,7 @@ export class JobRunner {
   /** @param {JobRow} job @returns {Promise<boolean>} true when the job went back to the queue because no render slot was free. */
   async #run(job) {
     try {
-      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor);
+      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes });
       this.jobs.succeed(job.id, {
         pages: r.pages, bytes: r.pdf.length, pdf: r.stored ? null : r.pdf,
         fileId: r.stored?.fileId ?? null, url: r.stored?.url ?? null, urlExpiresAt: r.stored?.expiresAt ? Date.parse(r.stored.expiresAt) : null,

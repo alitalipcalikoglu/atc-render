@@ -102,7 +102,7 @@ test('render timeout is enforced between blocks', async () => {
 });
 
 test('RenderService: versions are immutable and numbered, data cap, concurrency, store in media, stats', async () => {
-  const { service, templates } = testSystem(media.url, { MAX_DATA_BYTES: '2048', RENDER_CONCURRENCY: '1', MAX_VERSIONS: '2' });
+  const { service, templates } = testSystem(media.url, { MAX_DATA_BYTES: '2048', RENDER_CONCURRENCY: '2', MAX_VERSIONS: '2' });
   const layout = { blocks: [{ type: 'text', text: 'v{{v}}' }] };
   service.create({ name: 'invoice', layout, description: 'Invoices' }, 'console');
   assert.throws(() => service.create({ name: 'invoice', layout }, 'x'), fails('TEMPLATE_EXISTS'));
@@ -122,10 +122,12 @@ test('RenderService: versions are immutable and numbered, data cap, concurrency,
   await assert.rejects(service.render({ template: 'invoice', data: { big: 'x'.repeat(3000) } }, 'b'), fails('DATA_TOO_LARGE'));
   const stored = await service.render({ template: 'invoice', store: true, data: {} }, 'b');
   assert.deepEqual([stored.stored?.fileId, stored.stored?.expiresAt, media.state.uploads.at(-1)?.type, media.state.uploads.at(-1)?.name], ['up1', '2030-01-01T00:00:00.000Z', 'application/pdf', 'invoice-v3.pdf']);
-  // Concurrency: a second render while one runs gets BUSY.
+  // Concurrency: with one slot held elsewhere, a second render while one runs gets BUSY.
+  service.active = 1;
   const slow = service.render({ template: 'invoice', data: {} }, 'b');
   await assert.rejects(service.render({ template: 'invoice', data: {} }, 'b'), fails('BUSY'));
   await slow;
+  service.active = 0;
   await assert.rejects(service.render({ template: 'nope' }, 'b'), fails('TEMPLATE_NOT_FOUND'));
   const st = service.stats();
   assert.equal(st.templates, 1);

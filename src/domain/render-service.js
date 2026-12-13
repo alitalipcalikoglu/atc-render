@@ -94,25 +94,32 @@ export class RenderService {
 
   /**
    * Render a stored template; `store` writes a private media file instead of returning bytes.
+   * `opts.storeAbove`: a PDF larger than this many bytes is stored in media even without `store`
+   * (asynchronous jobs, so big PDFs do not pile up inline in SQLite); ignored without media.
    * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean }} input
    * @param {string} actor
+   * @param {{ storeAbove?: number }} [opts]
    */
-  async render(input, actor) {
+  async render(input, actor, opts = {}) {
     const v = this.version(input.template, input.version);
     if (input.store && !this.media) throw new RenderError('MEDIA_DISABLED', 'store: true needs MEDIA_URL and MEDIA_API_KEY');
-    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { template: v.name, version: v.version, title: input.filename ?? v.name, store: Boolean(input.store), actor });
+    const meta = { template: v.name, version: v.version, actor };
+    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { ...meta, title: input.filename ?? v.name });
     const filename = RenderService.filename(input.filename ?? `${v.name}-v${v.version}`);
-    if (!input.store) return { ...result, filename, version: v.version, stored: null };
-    // The log line for a stored render is written here, after the upload, so that a failed upload is
+    const store = Boolean(input.store) || (this.media !== null && opts.storeAbove !== undefined && result.pdf.length > opts.storeAbove);
+    if (!store) {
+      this.#succeeded(meta, result, false);
+      return { ...result, filename, version: v.version, stored: null };
+    }
+    // The log line for a stored render is written after the upload, so that a failed upload is
     // recorded as a failure (MEDIA_ERROR) and never as a stored success.
     try {
       const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec);
-      this.log.record({ template: v.name, version: v.version, ok: true, ms: result.ms, pages: result.pages, bytes: result.pdf.length, stored: true, actor }, this.now());
+      this.#succeeded(meta, result, true);
       return { ...result, filename, version: v.version, stored };
     } catch (err) {
       this.counters.failed++;
-      this.counters.renders--;
-      this.log.record({ template: v.name, version: v.version, ok: false, errorCode: err instanceof RenderError ? err.code : 'MEDIA_ERROR', ms: result.ms, actor }, this.now());
+      this.log.record({ ...meta, ok: false, errorCode: err instanceof RenderError ? err.code : 'MEDIA_ERROR', ms: result.ms }, this.now());
       throw err;
     }
   }
@@ -120,13 +127,27 @@ export class RenderService {
   /** Unsaved layout (already schema-validated by the route). @param {{ layout: Layout, data?: unknown }} input @param {string} actor */
   async preview(input, actor) {
     this.#layoutJson(input.layout);
-    const result = await this.#run(input.layout, input.data ?? {}, { template: null, version: null, title: 'preview', store: false, actor });
+    const meta = { template: null, version: null, actor };
+    const result = await this.#run(input.layout, input.data ?? {}, { ...meta, title: 'preview' });
+    this.#succeeded(meta, result, false);
     return { ...result, filename: 'preview.pdf' };
   }
 
   /**
+   * Count and log a finished render.
+   * @param {{ template: string|null, version: number|null, actor: string }} meta @param {{ pdf: Buffer, pages: number, ms: number }} result @param {boolean} stored
+   */
+  #succeeded(meta, result, stored) {
+    this.log.record({ ...meta, ok: true, ms: result.ms, pages: result.pages, bytes: result.pdf.length, stored }, this.now());
+    this.counters.renders++;
+    this.counters.pages += result.pages;
+  }
+
+  /**
+   * Draw under the data cap and a render slot. Failures are counted and logged here; a success is
+   * logged by the caller once it knows whether the PDF was stored.
    * @param {Layout} layout @param {unknown} data
-   * @param {{ template: string|null, version: number|null, title: string, store: boolean, actor: string }} meta
+   * @param {{ template: string|null, version: number|null, title: string, actor: string }} meta
    */
   async #run(layout, data, meta) {
     if (Buffer.byteLength(JSON.stringify(data)) > this.limits.maxDataBytes) {
@@ -140,12 +161,7 @@ export class RenderService {
     const started = performance.now();
     try {
       const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title });
-      const ms = performance.now() - started;
-      // A render that is to be stored is logged by `render()` once the upload has settled.
-      if (!meta.store) this.log.record({ template: meta.template, version: meta.version, ok: true, ms, pages, bytes: pdf.length, stored: false, actor: meta.actor }, this.now());
-      this.counters.renders++;
-      this.counters.pages += pages;
-      return { pdf, pages, ms: Math.round(ms) };
+      return { pdf, pages, ms: Math.round(performance.now() - started) };
     } catch (err) {
       this.counters.failed++;
       this.log.record({ template: meta.template, version: meta.version, ok: false, errorCode: err instanceof RenderError ? err.code : 'INTERNAL_ERROR', ms: performance.now() - started, actor: meta.actor }, this.now());

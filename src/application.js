@@ -35,7 +35,7 @@ export class Application {
     this.service = new RenderService({ db: this.db, templates: this.templates, log: this.log, renderer: this.renderer, media: this.media, limits: config.limits });
     this.jobs = new JobRunner({
       jobs: new JobStore(this.db), service: this.service, log: /** @type {any} */ (console),
-      options: { jobConcurrency: config.limits.jobConcurrency, queueMax: config.limits.queueMax, jobRetentionMs: config.limits.jobRetentionHours * 3_600_000, maxDataBytes: config.limits.maxDataBytes },
+      options: { jobConcurrency: config.limits.jobConcurrency, queueMax: config.limits.queueMax, jobRetentionMs: config.limits.jobRetentionHours * 3_600_000, maxDataBytes: config.limits.maxDataBytes, inlineMaxBytes: config.limits.inlineMaxBytes },
     });
     /** @type {import('fastify').FastifyInstance|null} */
     this.app = null;

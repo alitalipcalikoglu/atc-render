@@ -27,7 +27,8 @@ export class Config {
     this.rateLimitMax = v.rateLimitMax;
     this.media = v.media;
     this.limits = Object.freeze({ ...v.limits });
-    if (v.limits.jobConcurrency > v.limits.concurrency) throw new ConfigError('RENDER_JOB_CONCURRENCY must not exceed RENDER_CONCURRENCY');
+    // Jobs never take every render slot: a synchronous request always finds one free (or a 429 BUSY from other synchronous renders only).
+    if (v.limits.jobConcurrency >= v.limits.concurrency) throw new ConfigError('RENDER_JOB_CONCURRENCY must be lower than RENDER_CONCURRENCY, so synchronous renders always keep a slot');
     this.fontsDir = v.fontsDir;
     Object.freeze(this);
   }
@@ -97,6 +98,7 @@ export class Config {
         jobConcurrency: r.integer('RENDER_JOB_CONCURRENCY', 1, { min: 1, max: 64 }),
         queueMax: r.integer('RENDER_QUEUE_MAX', 100, { min: 1, max: 100_000 }),
         jobRetentionHours: r.integer('RENDER_JOB_HOURS', 24, { min: 1, max: 720 }),
+        inlineMaxBytes: r.integer('RENDER_INLINE_MAX_BYTES', 8_388_608, { min: 65_536 }),
       },
       fontsDir: r.optional('FONTS_DIR') || null,
     });

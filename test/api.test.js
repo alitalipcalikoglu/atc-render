@@ -2,6 +2,7 @@ import { AuditClient } from '@atc-web/atc-service-core/audit';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
+import { RenderError } from '../src/domain/errors.js';
 import { LayoutSchema } from '../src/domain/layout-schema.js';
 import { PdfText } from './pdf-text.js';
 import { READ_KEY, RW_KEY, WRITE_KEY, bearer, buildApp, fakeMedia } from './helpers.js';
@@ -116,4 +117,19 @@ test('contract: the role check runs before body validation', async (t) => {
   const denied = await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(READ_KEY), payload: { name: 'not valid!', layout: 'nope' } });
   assert.equal(denied.statusCode, 403, 'a read key is refused before its invalid body is looked at');
   assert.equal(denied.json().error.code, 'FORBIDDEN');
+});
+
+test('contract: every error code is listed with its status in the README error line and in openapi.yaml', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const spec = readFileSync(new URL('../openapi.yaml', import.meta.url), 'utf8');
+  const line = readme.split('\n').find((l) => l.startsWith('PDF responses carry')) ?? '';
+  const envelope = /Stable machine-readable error code:([\s\S]*?)message:/.exec(spec)?.[1].replace(/\s+/g, ' ') ?? '';
+  for (const [code, status] of Object.entries(RenderError.STATUS)) {
+    for (const [where, text] of [['README', line], ['openapi', envelope]]) {
+      const at = text.indexOf(`\`${code}\``);
+      assert.ok(at >= 0, `${code} missing from the ${where} error list`);
+      const next = /(\d{3})\)/.exec(text.slice(at));
+      assert.equal(Number(next?.[1]), status, `${code} is listed under ${next?.[1]} in ${where}, but answers ${status}`);
+    }
+  }
 });

@@ -42,6 +42,7 @@ export class JobStore {
       recover: db.prepare("UPDATE jobs SET status = 'queued', started_at = NULL WHERE status = 'running'"),
       succeed: db.prepare("UPDATE jobs SET status = 'succeeded', pages = ?, bytes = ?, pdf = ?, file_id = ?, url = ?, url_expires_at = ?, data = '{}', finished_at = ? WHERE id = ?"),
       cancel: db.prepare("UPDATE jobs SET status = 'cancelled', data = '{}', finished_at = ? WHERE id = ? AND status = 'queued'"),
+      resign: db.prepare('UPDATE jobs SET url = ?, url_expires_at = ? WHERE id = ?'),
       fail: db.prepare("UPDATE jobs SET status = 'failed', error_code = ?, error_message = ?, data = '{}', finished_at = ? WHERE id = ?"),
       pending: db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'running')"),
       counts: db.prepare('SELECT status, COUNT(*) AS n FROM jobs GROUP BY status'),
@@ -74,6 +75,8 @@ export class JobStore {
   recover() { return Number(this.stmt.recover.run().changes); }
   /** @param {string} id @param {{ pages: number, bytes: number, pdf: Buffer|null, fileId: string|null, url: string|null, urlExpiresAt: number|null }} r @param {number} now */
   succeed(id, r, now) { this.stmt.succeed.run(r.pages, r.bytes, r.pdf, r.fileId, r.url, r.urlExpiresAt, now, id); }
+  /** A newly signed media URL. @param {string} id @param {string} url @param {number|null} expiresAt */
+  resign(id, url, expiresAt) { this.stmt.resign.run(url, expiresAt, id); }
   /** @param {string} id @param {string} code @param {string} message @param {number} now */
   fail(id, code, message, now) { this.stmt.fail.run(code, message.slice(0, 500), now, id); }
   pending() { return Number(/** @type {{ n: number }} */ (this.stmt.pending.get()).n); }

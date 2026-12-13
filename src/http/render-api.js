@@ -181,6 +181,7 @@ export class RenderApi {
         config: { idempotent: true, audit: AuditClient.route('atc-render.job.cancel', (r) => ({ type: 'job', id: /** @type {any} */ (r.params).id })) },
         ...write, schema: { params: Schemas.jobParams },
       }, async (request) => ({ job: Views.job(jobs.cancel(jobId(request), owner(request))) }));
+      api.get('/renders/:id/url', { ...read, schema: { params: Schemas.jobParams } }, async (request) => jobs.url(jobId(request), owner(request)));
       api.get('/renders/:id/pdf', { ...read, schema: { params: Schemas.jobParams } }, async (request, reply) => {
         const r = jobs.pdf(jobId(request), owner(request));
         return RenderApi.#pdf(reply, { ...r, filename: RenderService.filename(r.filename), ms: 0 });

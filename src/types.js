@@ -27,6 +27,7 @@
  * @property {number} jobConcurrency      Asynchronous jobs drawn at the same time (each takes a render slot).
  * @property {number} queueMax            Queued plus running jobs; more answer 429 QUEUE_FULL.
  * @property {number} jobRetentionHours   Finished jobs (and their PDFs) are kept this long.
+ * @property {number} inlineMaxBytes      A job PDF above this is stored in media even without `store: true` (when media is configured).
  */
 
 /**
