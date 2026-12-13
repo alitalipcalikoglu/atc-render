@@ -77,7 +77,7 @@ export class RenderApi {
     registerInfo(app, {
       service: 'atc-render',
       version: this.version,
-      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', ...(this.jobs ? ['async-jobs'] : []), ...(this.events?.enabled ? ['completion-events'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
+      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', 'pdfa-2b', 'lists', 'page-number-styles', ...(this.jobs ? ['async-jobs'] : []), ...(this.events?.enabled ? ['completion-events'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
       schemaVersion: this.db.schemaVersion,
     });
     await app.register((api) => this.#registerV1(api), { prefix: '/v1' });
@@ -147,7 +147,7 @@ export class RenderApi {
     });
 
     api.post('/render', {
-      config: { audit: AuditClient.route('atc-render.document.render', (r) => ({ type: 'template', id: /** @type {any} */ (r.body).template }), (r) => ({ version: /** @type {any} */ (r.body).version ?? 'latest', store: /** @type {any} */ (r.body).store === true })) },
+      config: { audit: AuditClient.route('atc-render.document.render', (r) => ({ type: 'template', id: /** @type {any} */ (r.body).template }), (r) => ({ version: /** @type {any} */ (r.body).version ?? 'latest', store: /** @type {any} */ (r.body).store === true, pdfa: /** @type {any} */ (r.body).pdfa === true })) },
       ...read, schema: { body: Schemas.render },
     }, async (request, reply) => {
       const r = await s.render(/** @type {any} */ (request.body), who.of(request));
@@ -176,7 +176,7 @@ export class RenderApi {
       const owner = (/** @type {FastifyRequest} */ r) => /** @type {{ id: string }} */ (r.apiKey).id;
       const jobId = (/** @type {FastifyRequest} */ r) => /** @type {{ id: string }} */ (r.params).id;
       api.post('/renders', {
-        config: { idempotent: true, audit: AuditClient.route('atc-render.job.create', (_r, b) => ({ type: 'job', id: b.job.id }), (_r, b) => ({ template: b?.job?.template, version: b?.job?.version, store: b?.job?.store })) },
+        config: { idempotent: true, audit: AuditClient.route('atc-render.job.create', (_r, b) => ({ type: 'job', id: b.job.id }), (_r, b) => ({ template: b?.job?.template, version: b?.job?.version, store: b?.job?.store, pdfa: b?.job?.pdfa })) },
         ...read, schema: { body: Schemas.render },
       }, async (request, reply) => {
         const j = jobs.submit(/** @type {any} */ (request.body), owner(request), who.of(request));

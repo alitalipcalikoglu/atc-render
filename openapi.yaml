@@ -93,7 +93,7 @@ paths:
                   service: { type: string, const: atc-render }
                   version: { type: string, description: "This service's own package.json semver." }
                   apiVersion: { type: string, const: v1 }
-                  capabilities: { type: array, items: { type: string }, description: "`pdf`, `versioned-templates`, `unicode-fonts`, `tables`, `qr`, `images-base64`, plus `async-jobs`, `custom-fonts` (FONTS_DIR families installed), `images-media` and `store-media` (media configured) and `completion-events` (a completion webhook or atc-webhook-out configured)." }
+                  capabilities: { type: array, items: { type: string }, description: "`pdf`, `versioned-templates`, `unicode-fonts`, `tables`, `qr`, `images-base64`, `pdfa-2b`, `lists`, `page-number-styles`, plus `async-jobs`, `custom-fonts` (FONTS_DIR families installed), `images-media` and `store-media` (media configured) and `completion-events` (a completion webhook or atc-webhook-out configured)." }
                   schemaVersion: { type: integer, description: "SQLite PRAGMA user_version of the open database." }
                   serviceCore: { type: string, description: "@atc-web/atc-service-core version actually running." }
 
@@ -268,6 +268,7 @@ paths:
               properties:
                 version: { type: integer, minimum: 1 }
                 data: { type: object }
+                pdfa: { type: boolean, description: "Write PDF/A-2b." }
       responses:
         "200":
           description: The PDF.
@@ -330,6 +331,7 @@ paths:
                 data: { type: object }
                 filename: { type: string, minLength: 1, maxLength: 120, description: "Reduced to [A-Za-z0-9._-]; `.pdf` is appended." }
                 store: { type: boolean }
+                pdfa: { type: boolean, description: "Write PDF/A-2b: XMP metadata with pdfaid, sRGB output intent, embedded fonts only, no encryption, MarkInfo. CMYK JPEGs are refused (422 IMAGE_UNSUPPORTED)." }
       responses:
         "200":
           description: The PDF (store false).
@@ -378,6 +380,7 @@ paths:
               properties:
                 layout: { $ref: "#/components/schemas/Layout" }
                 data: { type: object }
+                pdfa: { type: boolean, description: "Write PDF/A-2b." }
       responses:
         "200":
           description: The PDF.
@@ -438,6 +441,7 @@ paths:
                 data: { type: object }
                 filename: { type: string, minLength: 1, maxLength: 120 }
                 store: { type: boolean, description: "Store the PDF in atc-media instead of keeping it here." }
+                pdfa: { type: boolean, description: "Write PDF/A-2b (see POST /v1/render); reported as `pdfa` in the job." }
       responses:
         "202":
           description: Queued.
@@ -676,7 +680,7 @@ components:
     JobId: { type: string, pattern: "^rnd_[0-9a-z]{6,12}[0-9a-f]{16}$", description: "Platform id format: `rnd_<time><random>`." }
     Job:
       type: object
-      required: [id, status, template, version, filename, store, createdBy, createdAt, startedAt, finishedAt, pages, bytes, error, result]
+      required: [id, status, template, version, filename, store, pdfa, createdBy, createdAt, startedAt, finishedAt, pages, bytes, error, result]
       properties:
         id: { $ref: "#/components/schemas/JobId" }
         status: { type: string, enum: [queued, running, succeeded, failed, cancelled] }
@@ -684,6 +688,7 @@ components:
         version: { type: integer }
         filename: { type: string }
         store: { type: boolean }
+        pdfa: { type: boolean, description: PDF/A-2b output was requested. }
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         startedAt: { type: [string, "null"], format: date-time }

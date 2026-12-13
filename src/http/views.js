@@ -15,7 +15,7 @@ export class Views {
   /** @param {import('../store/job-store.js').JobRow} j */
   static job(j) {
     return {
-      id: j.id, status: j.status, template: j.template, version: Number(j.version), filename: RenderService.filename(j.filename), store: j.store === 1, createdBy: j.actor,
+      id: j.id, status: j.status, template: j.template, version: Number(j.version), filename: RenderService.filename(j.filename), store: j.store === 1, pdfa: j.pdfa === 1, createdBy: j.actor,
       createdAt: Views.iso(j.created_at), startedAt: j.started_at === null ? null : Views.iso(j.started_at), finishedAt: j.finished_at === null ? null : Views.iso(j.finished_at),
       pages: j.pages === null ? null : Number(j.pages), bytes: j.bytes === null ? null : Number(j.bytes),
       error: j.error_code ? { code: j.error_code, message: j.error_message ?? '' } : null,

@@ -2,7 +2,9 @@ import PDFDocument from 'pdfkit';
 import { fileURLToPath } from 'node:url';
 import { RenderError } from '../domain/errors.js';
 import { TemplateText } from '../domain/template-text.js';
+import { ImageLoader } from './images.js';
 import { PageNumbers } from './page-numbers.js';
+import { PdfA } from './pdfa.js';
 import { QrCode, QrTooLongError } from './qr-code.js';
 
 /** @typedef {import('../types.js').Layout} Layout */
@@ -53,7 +55,7 @@ export class Renderer {
   /**
    * @param {Layout} layout
    * @param {unknown} data
-   * @param {{ title?: string }} [meta]
+   * @param {{ title?: string, pdfa?: boolean }} [meta]  `pdfa`: write PDF/A-2b ({@link PdfA}).
    * @param {{ signal?: AbortSignal }} [opts]  `signal`: a job cancel; image fetches stop, a pool worker is killed, an in-thread draw stops at the next block.
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
@@ -72,7 +74,7 @@ export class Renderer {
   /**
    * The synchronous drawing step: nothing but CPU, so it can run in a worker thread. The deadline is checked
    * between blocks; with a pool the worker is also killed from outside when the time is up.
-   * @param {Layout} layout @param {unknown} data @param {{ title?: string }} meta @param {Map<string, Buffer>} images
+   * @param {Layout} layout @param {unknown} data @param {{ title?: string, pdfa?: boolean }} meta @param {Map<string, Buffer>} images
    * @param {AbortSignal} [cancel]  Checked with the deadline between blocks (in-thread drawing; a pool kills its worker instead).
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
@@ -81,10 +83,13 @@ export class Renderer {
     const blocks = Renderer.visible(layout, data);
     const page = layout.page ?? {};
     const m = { top: 56, right: 56, bottom: 56, left: 56, ...(page.margins ?? {}) };
+    const pdfa = meta.pdfa === true;
     const doc = new PDFDocument({
       size: page.size ?? 'A4', layout: page.orientation ?? 'portrait', margins: m, bufferPages: true, compress: this.compress,
       info: { Title: meta.title ?? 'Document', Producer: 'atc-render', Creator: 'atc-render' },
+      ...(pdfa ? PdfA.options(`${Renderer.FONTS_DIR}${Renderer.FONTS.sans}`) : {}),
     });
+    if (pdfa) PdfA.apply(doc);
     for (const [name, file] of Object.entries(Renderer.FONTS)) doc.registerFont(name, `${Renderer.FONTS_DIR}${file}`);
     if (page.font && page.font !== Renderer.DEFAULT_FONT) {
       // A FONTS_DIR family replaces the sans faces for the whole document; mono stays DejaVu.
@@ -104,7 +109,7 @@ export class Renderer {
     });
     const base = page.fontSize ?? 10;
     const ctx = {
-      doc, data, base, path: '', images,
+      doc, data, base, path: '', images, pdfa,
       check: () => {
         if (cancel?.aborted) throw cancel.reason;
         if (this.now() > deadline) throw new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`, { block: ctx.path });
@@ -176,6 +181,8 @@ export class Renderer {
       case 'table': this.#table(ctx, b, width); break;
       case 'image': {
         const bytes = /** @type {Buffer} */ (ctx.images.get(ctx.path));
+        const colour = ctx.pdfa ? ImageLoader.colour(bytes) : null;
+        if (colour?.cmyk) throw new RenderError('IMAGE_UNSUPPORTED', 'PDF/A output takes RGB or grayscale images; this JPEG is CMYK', { block: ctx.path });
         const img = doc.openImage(bytes);
         let w = b.width ?? Math.min(img.width * 0.75, width);
         let h = b.height ?? (w * img.height) / img.width;
@@ -185,6 +192,7 @@ export class Renderer {
         Renderer.#ensure(doc, h + 6);
         const x = Renderer.#x(doc, width, w, b.align);
         doc.image(img, x, doc.y, { width: w, height: h });
+        if (colour?.alpha) PdfA.flagTransparency(doc);
         doc.y += h + 6;
         doc.x = doc.page.margins.left;
         break;

@@ -23,7 +23,7 @@ test('API: template writes, versions, renders and previews are audit events; den
   assert.deepEqual(audit.buffer.map((e) => e.action), ['atc-render.template.create', 'atc-render.template.update', 'atc-render.version.create', 'atc-render.document.render', 'atc-render.document.preview', 'atc-render.template.delete']);
   const [create, , version, render] = audit.buffer;
   assert.deepEqual([create.outcome, create.actor, create.target, create.meta], ['success', { type: 'apikey', id: 'console' }, { type: 'template', id: 'cert' }, { version: 1 }]);
-  assert.deepEqual([version.meta, render.meta], [{ version: 2 }, { version: 'latest', store: true }]);
+  assert.deepEqual([version.meta, render.meta], [{ version: 2 }, { version: 'latest', store: true, pdfa: false }]);
   const n = audit.buffer.length;
   assert.equal((await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(READ_KEY), payload: { name: 'x', layout } })).statusCode, 403);
   assert.deepEqual([audit.buffer.length, audit.buffer.at(-1)?.outcome], [n + 1, 'denied']);

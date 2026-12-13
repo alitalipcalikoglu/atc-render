@@ -15,10 +15,10 @@ One event per completed request (`success`, or `denied` on 403). Validation fail
 | `atc-render.template.update` | `PATCH /v1/templates/:name` | template | |
 | `atc-render.template.delete` | `DELETE /v1/templates/:name` | template | |
 | `atc-render.version.create` | `POST /v1/templates/:name/versions` | template | `version` |
-| `atc-render.document.render` | `POST /v1/render` | template | `version` (or `latest`), `store` |
+| `atc-render.document.render` | `POST /v1/render` | template | `version` (or `latest`), `store`, `pdfa` |
 | `atc-render.document.preview` | `POST /v1/render/preview` | `{ type: "layout", id: "preview" }` | |
 | `atc-render.template.preview` | `POST /v1/templates/:name/preview` | template | `version` (or `latest`), `sampleData` (true when the stored sample was used) |
-| `atc-render.job.create` | `POST /v1/renders` | `{ type: "job", id }` | `template`, `version`, `store` |
+| `atc-render.job.create` | `POST /v1/renders` | `{ type: "job", id }` | `template`, `version`, `store`, `pdfa` |
 | `atc-render.job.cancel` | `POST /v1/renders/:id/cancel` | `{ type: "job", id }` | – |
 
 

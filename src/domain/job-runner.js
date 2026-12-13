@@ -72,7 +72,7 @@ export class JobRunner {
 
   /**
    * Queue a render of a stored template.
-   * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean }} input
+   * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean, pdfa?: boolean }} input
    * @param {string} owner  API key id.
    * @param {string} actor
    * @returns {JobRow}
@@ -84,7 +84,7 @@ export class JobRunner {
     if (Buffer.byteLength(data) > this.options.maxDataBytes) throw new RenderError('DATA_TOO_LARGE', `data exceeds MAX_DATA_BYTES (${this.options.maxDataBytes})`);
     if (this.jobs.pending() >= this.options.queueMax) throw new RenderError('QUEUE_FULL', `${this.options.queueMax} jobs are already waiting (RENDER_QUEUE_MAX); retry later`);
     const id = Ids.create('rnd');
-    this.jobs.insert({ id, owner, actor, template: v.name, version: v.version, data, filename: input.filename ?? `${v.name}-v${v.version}`, store: Boolean(input.store) }, this.now());
+    this.jobs.insert({ id, owner, actor, template: v.name, version: v.version, data, filename: input.filename ?? `${v.name}-v${v.version}`, store: Boolean(input.store), pdfa: Boolean(input.pdfa) }, this.now());
     this.pump();
     return /** @type {JobRow} */ (this.jobs.get(id));
   }
@@ -159,7 +159,7 @@ export class JobRunner {
   /** @param {JobRow} job @param {AbortSignal} signal @returns {Promise<boolean>} true when the job went back to the queue because no render slot was free. */
   async #run(job, signal) {
     try {
-      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes, signal });
+      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1, pdfa: job.pdfa === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes, signal });
       const done = this.jobs.succeed(job.id, {
         pages: r.pages, bytes: r.pdf.length, pdf: r.stored ? null : r.pdf,
         fileId: r.stored?.fileId ?? null, url: r.stored?.url ?? null, urlExpiresAt: r.stored?.expiresAt ? Date.parse(r.stored.expiresAt) : null,

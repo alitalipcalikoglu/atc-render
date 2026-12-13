@@ -102,5 +102,9 @@ export class Database extends CoreDatabase {
     -- Sample data stored with a template version, used by POST /v1/templates/:name/preview when the call sends none.
     ALTER TABLE template_versions ADD COLUMN sample_data TEXT;
     `,
+    `
+    -- PDF/A-2b output requested for an asynchronous render (POST /v1/renders { pdfa: true }).
+    ALTER TABLE jobs ADD COLUMN pdfa INTEGER NOT NULL DEFAULT 0;
+    `,
   ];
 }

@@ -23,9 +23,9 @@ files. Fonts (DejaVu) are vendored in `fonts/`.
 ## Persistence
 SQLite at `DB_PATH` (`./data/render.db`; Docker `/data/render.db`): `templates`,
 `template_versions` (immutable rows, pruned beyond `MAX_VERSIONS`), `renders` (one row per render
-attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 4 so far (v1 the
+attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 5 so far (v1 the
 template and render tables, v2 the `jobs` table, v3 the `jobs` rebuild for the cancelled state, v4
-`template_versions.sample_data`), by
+`template_versions.sample_data`, v5 `jobs.pdfa`), by
 `user_version`, snapshot before upgrading an existing file, no down migrations.
 
 ## Health endpoint
@@ -95,7 +95,8 @@ a closed JSON schema (unknown blocks and fields rejected). Placeholders read own
 pdfkit never receives a file path or URL: images are fetched by the service from `MEDIA_URL` only
 (or decoded from base64), size-capped and checked by magic bytes (PNG/JPEG). PDFs are returned as
 attachments with `content-security-policy: default-src 'none'; sandbox`. No JavaScript, links or
-form fields are written into PDFs.
+form fields are written into PDFs. PDF/A-2b output embeds an sRGB ICC profile generated in-repo from the
+IEC 61966-2-1 parameters (no third-party profile file).
 
 ## Scaling model
 **B — single-node stateful.** Templates and the render log live in one SQLite file, so one

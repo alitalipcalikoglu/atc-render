@@ -36,6 +36,40 @@ export class ImageLoader {
     return null;
   }
 
+  /**
+   * Colour facts PDF/A cares about: whether a PNG has an alpha channel or a tRNS chunk (drawn with a soft
+   * mask, i.e. transparency) and whether a JPEG is CMYK (four components: a device colour space the sRGB
+   * output intent does not cover).
+   * @param {Buffer} b @returns {{ alpha: boolean, cmyk: boolean }}
+   */
+  static colour(b) {
+    const kind = ImageLoader.kind(b);
+    if (kind === 'png') {
+      const type = b.length > 25 ? b[25] : 0;
+      let alpha = type === 4 || type === 6;
+      for (let i = 8; !alpha && i + 8 <= b.length;) {
+        const len = b.readUInt32BE(i);
+        const name = b.toString('latin1', i + 4, i + 8);
+        if (name === 'tRNS') alpha = true;
+        if (name === 'IDAT' || name === 'IEND') break;
+        i += 12 + len;
+      }
+      return { alpha, cmyk: false };
+    }
+    if (kind === 'jpeg') {
+      let i = 2;
+      while (i + 9 < b.length && b[i] === 0xff) {
+        const marker = b[i + 1];
+        if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xff) { i += marker === 0xff ? 1 : 2; continue; }
+        const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+        if (sof) return { alpha: false, cmyk: b[i + 9] === 4 };
+        if (marker === 0xda || marker === 0xd9) break;
+        i += 2 + b.readUInt16BE(i + 2);
+      }
+    }
+    return { alpha: false, cmyk: false };
+  }
+
   /** @param {Buffer} b */
   static kind(b) {
     if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';

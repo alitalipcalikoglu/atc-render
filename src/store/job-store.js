@@ -10,6 +10,7 @@
  * @property {string} data         JSON.
  * @property {string} filename
  * @property {number} store
+ * @property {number} pdfa         1 = PDF/A-2b output.
  * @property {'queued'|'running'|'succeeded'|'failed'|'cancelled'} status
  * @property {string|null} error_code
  * @property {string|null} error_message
@@ -26,13 +27,13 @@
 
 /** Persistence of asynchronous render jobs. */
 export class JobStore {
-  static COLUMNS = 'id, owner, actor, template, version, data, filename, store, status, error_code, error_message, pages, bytes, file_id, url, url_expires_at, created_at, started_at, finished_at';
+  static COLUMNS = 'id, owner, actor, template, version, data, filename, store, pdfa, status, error_code, error_message, pages, bytes, file_id, url, url_expires_at, created_at, started_at, finished_at';
 
   /** @param {Database} db */
   constructor(db) {
     const c = JobStore.COLUMNS;
     this.stmt = {
-      insert: db.prepare('INSERT INTO jobs (id, owner, actor, template, version, data, filename, store, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'queued\', ?)'),
+      insert: db.prepare('INSERT INTO jobs (id, owner, actor, template, version, data, filename, store, pdfa, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'queued\', ?)'),
       get: db.prepare(`SELECT ${c} FROM jobs WHERE id = ?`),
       pdf: db.prepare('SELECT pdf FROM jobs WHERE id = ?'),
       list: db.prepare(`SELECT ${c} FROM jobs WHERE owner = ? AND (? IS NULL OR status = ?) AND id < ? ORDER BY id DESC LIMIT ?`),
@@ -51,8 +52,8 @@ export class JobStore {
     };
   }
 
-  /** @param {{ id: string, owner: string, actor: string, template: string, version: number, data: string, filename: string, store: boolean }} j @param {number} now */
-  insert(j, now) { this.stmt.insert.run(j.id, j.owner, j.actor, j.template, j.version, j.data, j.filename, j.store ? 1 : 0, now); }
+  /** @param {{ id: string, owner: string, actor: string, template: string, version: number, data: string, filename: string, store: boolean, pdfa?: boolean }} j @param {number} now */
+  insert(j, now) { this.stmt.insert.run(j.id, j.owner, j.actor, j.template, j.version, j.data, j.filename, j.store ? 1 : 0, j.pdfa ? 1 : 0, now); }
   /** @param {string} id @returns {JobRow|undefined} */
   get(id) { return /** @type {any} */ (this.stmt.get.get(id)); }
   /** @param {string} id @returns {Buffer|null} */

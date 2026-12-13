@@ -107,7 +107,7 @@ export class RenderService {
    * Render a stored template; `store` writes a private media file instead of returning bytes.
    * `opts.storeAbove`: a PDF larger than this many bytes is stored in media even without `store`
    * (asynchronous jobs, so big PDFs do not pile up inline in SQLite); ignored without media.
-   * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean }} input
+   * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean, pdfa?: boolean }} input  `pdfa`: PDF/A-2b output.
    * @param {string} actor
    * @param {{ storeAbove?: number, signal?: AbortSignal }} [opts]  `signal`: a job cancel (the render and the upload stop; rejects with CANCELLED).
    */
@@ -115,7 +115,7 @@ export class RenderService {
     const v = this.version(input.template, input.version);
     if (input.store && !this.media) throw new RenderError('MEDIA_DISABLED', 'store: true needs MEDIA_URL and MEDIA_API_KEY');
     const meta = { template: v.name, version: v.version, actor };
-    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { ...meta, title: input.filename ?? v.name }, opts.signal);
+    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { ...meta, title: input.filename ?? v.name, pdfa: input.pdfa === true }, opts.signal);
     const filename = RenderService.filename(input.filename ?? `${v.name}-v${v.version}`);
     const store = Boolean(input.store) || (this.media !== null && opts.storeAbove !== undefined && result.pdf.length > opts.storeAbove);
     if (!store) {
@@ -135,11 +135,11 @@ export class RenderService {
     }
   }
 
-  /** Unsaved layout (already schema-validated by the route). @param {{ layout: Layout, data?: unknown }} input @param {string} actor */
+  /** Unsaved layout (already schema-validated by the route). @param {{ layout: Layout, data?: unknown, pdfa?: boolean }} input @param {string} actor */
   async preview(input, actor) {
     this.#layoutJson(input.layout);
     const meta = { template: null, version: null, actor };
-    const result = await this.#run(input.layout, input.data ?? {}, { ...meta, title: 'preview' });
+    const result = await this.#run(input.layout, input.data ?? {}, { ...meta, title: 'preview', pdfa: input.pdfa === true });
     this.#succeeded(meta, result, false);
     return { ...result, filename: 'preview.pdf' };
   }
@@ -147,13 +147,13 @@ export class RenderService {
   /**
    * Preview a stored template version with the given data or, without data, the version's `sampleData`.
    * Nothing is stored (no job, no media file); the render log records it under the template.
-   * @param {string} name @param {{ version?: number, data?: unknown }} input @param {string} actor
+   * @param {string} name @param {{ version?: number, data?: unknown, pdfa?: boolean }} input @param {string} actor
    */
   async previewTemplate(name, input, actor) {
     const v = this.version(name, input.version);
     const data = input.data ?? (v.sample_data ? JSON.parse(v.sample_data) : {});
     const meta = { template: v.name, version: v.version, actor };
-    const result = await this.#run(JSON.parse(v.layout), data, { ...meta, title: `${v.name} preview` });
+    const result = await this.#run(JSON.parse(v.layout), data, { ...meta, title: `${v.name} preview`, pdfa: input.pdfa === true });
     this.#succeeded(meta, result, false);
     return { ...result, filename: RenderService.filename(`${v.name}-v${v.version}-preview`), version: v.version, sampleData: input.data === undefined };
   }
@@ -172,7 +172,7 @@ export class RenderService {
    * Draw under the data cap and a render slot. Failures are counted and logged here; a success is
    * logged by the caller once it knows whether the PDF was stored.
    * @param {Layout} layout @param {unknown} data
-   * @param {{ template: string|null, version: number|null, title: string, actor: string }} meta
+   * @param {{ template: string|null, version: number|null, title: string, actor: string, pdfa?: boolean }} meta
    * @param {AbortSignal} [signal]
    */
   async #run(layout, data, meta, signal) {
@@ -186,7 +186,7 @@ export class RenderService {
     this.active++;
     const started = performance.now();
     try {
-      const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title }, { signal });
+      const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title, ...(meta.pdfa ? { pdfa: true } : {}) }, { signal });
       return { pdf, pages, ms: Math.round(performance.now() - started) };
     } catch (err) {
       this.counters.failed++;
