@@ -26,6 +26,9 @@ export class Config {
     this.actorKeys = v.actorKeys;
     this.rateLimitMax = v.rateLimitMax;
     this.media = v.media;
+    this.completionWebhook = v.completionWebhook;
+    this.webhookOut = v.webhookOut;
+    this.completionTimeoutMs = v.completionTimeoutMs;
     this.limits = Object.freeze({ ...v.limits });
     // Jobs never take every render slot: a synchronous request always finds one free (or a 429 BUSY from other synchronous renders only).
     if (v.limits.jobConcurrency >= v.limits.concurrency) throw new ConfigError('RENDER_JOB_CONCURRENCY must be lower than RENDER_CONCURRENCY, so synchronous renders always keep a slot');
@@ -36,12 +39,16 @@ export class Config {
   /** Room for the close calls (server, job runner, worker pool, database) after the drains. */
   static SHUTDOWN_MARGIN_MS = 5_000;
 
+  /** Completion events are announced when a webhook or atc-webhook-out is configured. */
+  get completionEnabled() { return this.completionWebhook !== null || this.webhookOut !== null; }
+
   /**
    * Force-exit budget of a graceful shutdown: an in-flight render (`RENDER_TIMEOUT_MS`) followed by its
-   * upload to media (`MEDIA_TIMEOUT_MS`, the one outbound call), the audit drain budget and a margin
-   * for the close calls. PM2's `kill_timeout` in `ecosystem.config.cjs` must exceed it.
+   * upload to media (`MEDIA_TIMEOUT_MS`) and, for a job with completion events configured, its
+   * announcement (`COMPLETION_TIMEOUT_MS`, every target and retry together), then the audit drain
+   * budget and a margin for the close calls. PM2's `kill_timeout` in `ecosystem.config.cjs` must exceed it.
    */
-  get forceExitMs() { return this.limits.renderTimeoutMs + this.limits.mediaTimeoutMs + this.auditDrainMs + Config.SHUTDOWN_MARGIN_MS; }
+  get forceExitMs() { return this.limits.renderTimeoutMs + this.limits.mediaTimeoutMs + (this.completionEnabled ? this.completionTimeoutMs : 0) + this.auditDrainMs + Config.SHUTDOWN_MARGIN_MS; }
 
   /**
    * @param {NodeJS.ProcessEnv} [env]
@@ -62,6 +69,11 @@ export class Config {
     const maxTotalImageBytes = r.integer('MAX_TOTAL_IMAGE_BYTES', 10_485_760, { min: 1_024 });
     if (maxTotalImageBytes < maxImageBytes) throw new ConfigError('MAX_TOTAL_IMAGE_BYTES must be >= MAX_IMAGE_BYTES');
 
+    const webhookOutUrl = r.url('WEBHOOK_OUT_URL');
+    const webhookOutKey = r.optional('WEBHOOK_OUT_API_KEY');
+    if (Boolean(webhookOutUrl) !== Boolean(webhookOutKey)) throw new ConfigError('WEBHOOK_OUT_URL and WEBHOOK_OUT_API_KEY must be set together');
+    if (webhookOutKey && webhookOutKey.length < Config.MIN_SECRET_LENGTH) throw new ConfigError(`WEBHOOK_OUT_API_KEY must be at least ${Config.MIN_SECRET_LENGTH} characters`);
+
     const apiKeys = Config.#parseApiKeys(r.required('RENDER_API_KEYS'));
     return new Config({
       port: r.port('PORT', 3015),
@@ -78,6 +90,9 @@ export class Config {
       actorKeys: Config.#actorKeys(r, apiKeys),
       rateLimitMax: r.integer('RATE_LIMIT_MAX', 600, { min: 1 }),
       media: mediaUrl ? { url: mediaUrl, apiKey: mediaKey } : null,
+      completionWebhook: Config.#completionWebhook(r),
+      webhookOut: webhookOutUrl ? { url: webhookOutUrl, apiKey: webhookOutKey } : null,
+      completionTimeoutMs: r.duration('COMPLETION_TIMEOUT_MS', 5_000, { min: 1_000, max: 60_000 }),
       limits: {
         maxPages: r.integer('MAX_PAGES', 50, { min: 1, max: 2_000 }),
         maxDataBytes: r.integer('MAX_DATA_BYTES', 262_144, { min: 1_024 }),
@@ -102,6 +117,32 @@ export class Config {
       },
       fontsDir: r.optional('FONTS_DIR') || null,
     });
+  }
+
+  /**
+   * `COMPLETION_WEBHOOK_URL` + `COMPLETION_WEBHOOK_SECRET` (both or neither): https only (http with
+   * `ALLOW_INSECURE_URLS=true`), no credentials in the URL, its host on `COMPLETION_WEBHOOK_ALLOWED_HOSTS`
+   * (default: the URL's own host). Private and loopback addresses only with
+   * `COMPLETION_WEBHOOK_ALLOW_PRIVATE=true` (an internal receiver).
+   * @param {EnvReader} r
+   * @returns {import('./net/completion-events.js').CompletionWebhook|null}
+   */
+  static #completionWebhook(r) {
+    const url = r.url('COMPLETION_WEBHOOK_URL');
+    const secret = r.optional('COMPLETION_WEBHOOK_SECRET');
+    const allowPrivate = r.boolean('COMPLETION_WEBHOOK_ALLOW_PRIVATE', false);
+    const listed = r.list('COMPLETION_WEBHOOK_ALLOWED_HOSTS').map((h) => h.toLowerCase());
+    if (!url && !secret) {
+      if (listed.length || allowPrivate) throw new ConfigError('COMPLETION_WEBHOOK_ALLOWED_HOSTS and COMPLETION_WEBHOOK_ALLOW_PRIVATE need COMPLETION_WEBHOOK_URL');
+      return null;
+    }
+    if (!url || !secret) throw new ConfigError('COMPLETION_WEBHOOK_URL and COMPLETION_WEBHOOK_SECRET must be set together');
+    if (secret.length < Config.MIN_SECRET_LENGTH) throw new ConfigError(`COMPLETION_WEBHOOK_SECRET must be at least ${Config.MIN_SECRET_LENGTH} characters`);
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const allowedHosts = listed.length ? listed : [host];
+    if (!allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) throw new ConfigError(`COMPLETION_WEBHOOK_URL host "${host}" is not in COMPLETION_WEBHOOK_ALLOWED_HOSTS`);
+    return { url: parsed.href, secret, allowedHosts, allowPrivate, allowHttp: parsed.protocol === 'http:' };
   }
 
   /**

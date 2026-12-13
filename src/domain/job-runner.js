@@ -17,10 +17,12 @@ export class JobRunner {
    * @param {import('../store/job-store.js').JobStore} deps.jobs
    * @param {import('./render-service.js').RenderService} deps.service
    * @param {{ jobConcurrency: number, queueMax: number, jobRetentionMs: number, maxDataBytes: number, inlineMaxBytes?: number }} deps.options  `inlineMaxBytes`: a bigger PDF goes to media even without `store` (when media is configured).
-   * @param {{ error: (obj: object, msg: string) => void }} deps.log
+   * @param {{ error: (obj: object, msg: string) => void, warn?: (obj: object, msg: string) => void }} deps.log
    * @param {() => number} [deps.now]
+   * @param {import('../net/completion-events.js').CompletionEvents|null} [deps.events]  Announces succeeded, failed and cancelled jobs.
    */
-  constructor({ jobs, service, options, log, now = Date.now }) {
+  constructor({ jobs, service, options, log, now = Date.now, events = null }) {
+    this.events = events;
     this.jobs = jobs;
     this.service = service;
     this.options = options;
@@ -43,11 +45,29 @@ export class JobRunner {
     return this;
   }
 
-  /** Stop taking jobs and wait for the running ones (they finish or fail within RENDER_TIMEOUT_MS). */
+  /**
+   * Stop taking jobs and wait for the running ones (they finish or fail within RENDER_TIMEOUT_MS plus
+   * MEDIA_TIMEOUT_MS) and for their completion announcements (COMPLETION_TIMEOUT_MS).
+   */
   async stop() {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
-    await Promise.allSettled([...this.inFlight]);
+    // A render that finishes while we wait starts its announcement, so wait until nothing is left.
+    while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
+  }
+
+  /**
+   * Announce a finished job in the background; tracked so `stop()` waits for it. Failures are logged, never thrown.
+   * @param {string} id
+   */
+  #announce(id) {
+    const events = this.events;
+    const job = this.jobs.get(id);
+    if (!events?.enabled || !job) return;
+    const p = events.publish(job)
+      .catch((err) => (this.log.warn ?? this.log.error).call(this.log, { err, jobId: id, status: job.status }, 'render completion event not delivered'))
+      .finally(() => this.inFlight.delete(p));
+    this.inFlight.add(p);
   }
 
   /**
@@ -86,6 +106,7 @@ export class JobRunner {
     const j = this.get(id, owner);
     if (!this.jobs.cancel(id, this.now())) throw new RenderError('INVALID_STATE', `only a queued or running job can be cancelled; this one is ${j.status}`, { status: j.status });
     this.controllers.get(id)?.abort(new RenderError('CANCELLED', 'the render job was cancelled'));
+    this.#announce(id);
     return /** @type {JobRow} */ (this.jobs.get(id));
   }
 
@@ -139,10 +160,11 @@ export class JobRunner {
   async #run(job, signal) {
     try {
       const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes, signal });
-      this.jobs.succeed(job.id, {
+      const done = this.jobs.succeed(job.id, {
         pages: r.pages, bytes: r.pdf.length, pdf: r.stored ? null : r.pdf,
         fileId: r.stored?.fileId ?? null, url: r.stored?.url ?? null, urlExpiresAt: r.stored?.expiresAt ? Date.parse(r.stored.expiresAt) : null,
       }, this.now());
+      if (done) this.#announce(job.id);
     } catch (err) {
       if (err instanceof RenderError && err.code === 'BUSY') {
         this.jobs.requeue(job.id);
@@ -150,7 +172,7 @@ export class JobRunner {
       }
       if (signal.aborted) return false; // cancelled: the job row already says so
       if (!(err instanceof RenderError)) this.log.error({ err, jobId: job.id }, 'render job failed');
-      this.jobs.fail(job.id, err instanceof RenderError ? err.code : 'INTERNAL_ERROR', err instanceof Error ? err.message : String(err), this.now());
+      if (this.jobs.fail(job.id, err instanceof RenderError ? err.code : 'INTERNAL_ERROR', err instanceof Error ? err.message : String(err), this.now())) this.#announce(job.id);
     }
     return false;
   }

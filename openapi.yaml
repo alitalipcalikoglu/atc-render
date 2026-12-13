@@ -92,7 +92,7 @@ paths:
                   service: { type: string, const: atc-render }
                   version: { type: string, description: "This service's own package.json semver." }
                   apiVersion: { type: string, const: v1 }
-                  capabilities: { type: array, items: { type: string }, description: "`pdf`, `versioned-templates`, `unicode-fonts`, `tables`, `qr`, `images-base64`, plus `images-media` and `store-media` when media is configured." }
+                  capabilities: { type: array, items: { type: string }, description: "`pdf`, `versioned-templates`, `unicode-fonts`, `tables`, `qr`, `images-base64`, plus `async-jobs`, `custom-fonts` (FONTS_DIR families installed), `images-media` and `store-media` (media configured) and `completion-events` (a completion webhook or atc-webhook-out configured)." }
                   schemaVersion: { type: integer, description: "SQLite PRAGMA user_version of the open database." }
                   serviceCore: { type: string, description: "@atc-web/atc-service-core version actually running." }
 

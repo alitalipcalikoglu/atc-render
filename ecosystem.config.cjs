@@ -19,10 +19,11 @@ module.exports = {
       max_memory_restart: '300M',
       wait_ready: true,         // process.send('ready') after listen()
       listen_timeout: 10000,
-      // SIGTERM: in-flight renders finish and upload, HTTP drains, job runner and worker pool stop, audit drain, close. Must exceed
-      // the service's own force-exit (Config.forceExitMs = RENDER_TIMEOUT_MS + MEDIA_TIMEOUT_MS + AUDIT_DRAIN_MS + 5000 margin
-      // = 15 000 + 10 000 + 5 000 + 5 000 = 35 000 ms with the default .env); raise it when you raise those.
-      kill_timeout: 40000,
+      // SIGTERM: in-flight renders finish and upload, HTTP drains, job runner (with its completion announcements) and worker pool
+      // stop, audit drain, close. Must exceed the service's own force-exit (Config.forceExitMs = RENDER_TIMEOUT_MS + MEDIA_TIMEOUT_MS
+      // + COMPLETION_TIMEOUT_MS (only when COMPLETION_WEBHOOK_URL or WEBHOOK_OUT_URL is set) + AUDIT_DRAIN_MS + 5000 margin
+      // = 15 000 + 10 000 + 5 000 + 5 000 + 5 000 = 40 000 ms with the defaults and completion events on); raise it when you raise those.
+      kill_timeout: 45000,
       merge_logs: true,
       env: { NODE_ENV: 'production' },
     },

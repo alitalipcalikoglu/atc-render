@@ -107,11 +107,15 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `DB_PATH`, `DB_BACKUP_DIR`, `BODY_LIMIT`, `RATE_LIMIT_MAX` | `./data/render.db`, –, `4194304`, `600` | |
 | `TRUST_PROXY`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `LOG_LEVEL` | | As in every service |
 | `AUDIT_URL`, `AUDIT_API_KEY` | empty | Forward audit events (both or neither) |
-| `AUDIT_DRAIN_MS` | `5000` | Shutdown budget for delivering the audit backlog (`30s` and the other duration forms are accepted). The force-exit budget is `RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `AUDIT_DRAIN_MS` + 5 000 (35 000 ms by default); PM2 `kill_timeout` (40 000) must exceed it, see [docs/READINESS.md](docs/READINESS.md) |
+| `AUDIT_DRAIN_MS` | `5000` | Shutdown budget for delivering the audit backlog (`30s` and the other duration forms are accepted). The force-exit budget is `RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `COMPLETION_TIMEOUT_MS` (only with completion events configured) + `AUDIT_DRAIN_MS` + 5 000 (35 000 ms by default, 40 000 ms with completion events); PM2 `kill_timeout` (45 000) must exceed it, see [docs/READINESS.md](docs/READINESS.md) |
+| `COMPLETION_WEBHOOK_URL`, `COMPLETION_WEBHOOK_SECRET` | empty | Signed POST of job completion events to one receiver (both or neither; secret ≥ 32 characters). https only (http with `ALLOW_INSECURE_URLS=true`), no credentials in the URL |
+| `COMPLETION_WEBHOOK_ALLOWED_HOSTS`, `COMPLETION_WEBHOOK_ALLOW_PRIVATE` | the URL's host, `false` | Host allowlist (exact or parent domain) the webhook URL must match; private and loopback addresses only with `ALLOW_PRIVATE=true` (an internal receiver). The resolved address is checked and pinned at every delivery |
+| `WEBHOOK_OUT_URL`, `WEBHOOK_OUT_API_KEY` | empty | atc-webhook-out to publish job completion events through (`POST /v1/events`, a `publish`-role key; both or neither) |
+| `COMPLETION_TIMEOUT_MS` | `5000` | Budget of one completion announcement, every target and retry together (1 000–60 000; duration forms accepted) |
 
 ## Security notes
 
-- The only network peer is `MEDIA_URL`. Signed media URLs are fetched through it whatever host they name, without redirects, with byte caps. pdfkit is never given a path or URL.
+- Network peers: `MEDIA_URL`, and when configured the completion webhook (allowlisted host, pinned public address, v2-signed) and `WEBHOOK_OUT_URL`. Signed media URLs are fetched through it whatever host they name, without redirects, with byte caps. pdfkit is never given a path or URL.
 - Images must be PNG or JPEG by magic bytes; counts and sizes are capped. Images behind a false `if` are not fetched.
 - Placeholders read own properties only; data cannot inject formatting. No JavaScript, links or forms are written into PDFs.
 - Layout and data sizes, pages, rows, render time and concurrency are bounded, so one request cannot monopolise the process.
@@ -144,7 +148,11 @@ test/                         node:test suites, with a PDF text extractor for co
 - HTML/CSS input, font upload through the API (fonts are installed by the operator in `FONTS_DIR`), right-to-left shaping (Arabic, Hebrew letters render but are not reordered or joined). CJK works with a CJK font in `FONTS_DIR`; line breaking stays the Latin word-break rule.
 - Arithmetic, number or date formatting inside layouts (send formatted values).
 - Fillable forms, digital signatures, encryption, PDF/A.
-- Callbacks when an asynchronous job finishes: poll `GET /v1/renders/:id`. Synchronous requests over `RENDER_CONCURRENCY` are still refused with 429; queued jobs wait for a slot instead.
+- Guaranteed delivery of completion events: they are best effort within `COMPLETION_TIMEOUT_MS` (use atc-webhook-out for subscriber retries); polling `GET /v1/renders/:id` stays the source of truth. Synchronous requests over `RENDER_CONCURRENCY` are still refused with 429; queued jobs wait for a slot instead.
+
+## Completion events
+
+With `COMPLETION_WEBHOOK_URL` + `COMPLETION_WEBHOOK_SECRET` and/or `WEBHOOK_OUT_URL` + `WEBHOOK_OUT_API_KEY`, every asynchronous job that ends announces it: `render.completed` (succeeded), `render.failed` or `render.cancelled`, with `data: { id, status, template, version, pages, bytes, mediaId, error, finishedAt }` (`mediaId` is the atc-media file id when the PDF was stored; never render data or the PDF). The webhook gets a POST signed with `X-Render-Signature: t=<unix>,v2=<hex>` over `t.POST\npath?query\nbody` (core `Signer`, verify with the shared secret and a 300 s tolerance), plus `X-Render-Event` and `X-Render-Delivery` (the event id `atc-render:<job>:<status>`); atc-webhook-out gets `POST /v1/events { type, data }` with that id as `Idempotency-Key`. Delivery is best effort inside `COMPLETION_TIMEOUT_MS`, retried on transient failures; `/metrics` counts `render_completion_events_total{result="sent|failed"}`. Details: [examples/completion-events.md](examples/completion-events.md).
 
 ## Audit events
 

@@ -33,8 +33,10 @@ export class RenderApi {
    * @param {import('@atc-web/atc-service-core/audit').AuditClient} [deps.audit]
    * @param {import('../pdf/render-pool.js').RenderPool|null} [deps.pool]
    * @param {import('../domain/job-runner.js').JobRunner|null} [deps.jobs]  Asynchronous renders; null = routes answer 404.
+   * @param {import('../net/completion-events.js').CompletionEvents|null} [deps.events]  Job completion announcements (metrics, capability).
    */
-  constructor({ config, audit, service, templates, db, version, logger, pool = null, jobs = null }) {
+  constructor({ config, audit, service, templates, db, version, logger, pool = null, jobs = null, events = null }) {
+    this.events = events;
     this.jobs = jobs;
     this.pool = pool;
     this.config = config;
@@ -75,7 +77,7 @@ export class RenderApi {
     registerInfo(app, {
       service: 'atc-render',
       version: this.version,
-      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', ...(this.jobs ? ['async-jobs'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
+      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', ...(this.jobs ? ['async-jobs'] : []), ...(this.events?.enabled ? ['completion-events'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
       schemaVersion: this.db.schemaVersion,
     });
     await app.register((api) => this.#registerV1(api), { prefix: '/v1' });
@@ -228,6 +230,7 @@ export class RenderApi {
         '# HELP render_busy_total Requests refused because all render slots were busy (process-local).',
         '# TYPE render_busy_total counter',
         `render_busy_total ${c.busy}`,
+        '# HELP render_completion_events_total Job completion announcements (webhook and/or atc-webhook-out) by outcome (process-local).', '# TYPE render_completion_events_total counter', `render_completion_events_total{result="sent"} ${this.events?.stats.sent ?? 0}`, `render_completion_events_total{result="failed"} ${this.events?.stats.failed ?? 0}`,
         ...AuditMetrics.lines(this.audit),
         '# HELP render_process_uptime_seconds Process uptime.',
         '# TYPE render_process_uptime_seconds gauge',

@@ -46,6 +46,9 @@
  * @property {string[]} actorKeys   Key ids whose `X-Actor` header names the acting person.
  * @property {number} rateLimitMax
  * @property {Upstream|null} media   Image blocks by file id and stored renders; null = both off.
+ * @property {import('./net/completion-events.js').CompletionWebhook|null} completionWebhook  Signed POST of job completion events; null = off.
+ * @property {Upstream|null} webhookOut  atc-webhook-out to publish job completion events through; null = off.
+ * @property {number} completionTimeoutMs  Budget of one completion announcement, every target and retry together.
  * @property {Limits} limits
  * @property {string|null} fontsDir       Extra TrueType families (FONTS_DIR); null = DejaVu only.
  */

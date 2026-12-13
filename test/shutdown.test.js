@@ -12,7 +12,11 @@ test('shutdown: forceExitMs is derived from the longest in-flight operation and 
   assert.equal(c.forceExitMs, 35_000, 'the default budget the ecosystem comment and READINESS state');
   assert.equal(c.forceExitMs, c.limits.renderTimeoutMs + c.limits.mediaTimeoutMs + c.auditDrainMs + Config.SHUTDOWN_MARGIN_MS);
   assert.equal(Config.fromEnv(testEnv('http://127.0.0.1:9', { RENDER_TIMEOUT_MS: '30000', MEDIA_TIMEOUT_MS: '20000', AUDIT_DRAIN_MS: '30s' })).forceExitMs, 85_000);
-  assert.ok(ecosystem.kill_timeout > c.forceExitMs, `kill_timeout ${ecosystem.kill_timeout} must exceed forceExitMs ${c.forceExitMs}`);
+  // Completion events add their announcement budget: a job's render, upload and announcement all finish before the audit drain.
+  const withEvents = Config.fromEnv(testEnv('http://127.0.0.1:9', { WEBHOOK_OUT_URL: 'http://127.0.0.1:9', WEBHOOK_OUT_API_KEY: 'o'.repeat(40) }));
+  assert.equal(withEvents.forceExitMs, 40_000, 'the budget the ecosystem comment and READINESS state with completion events on');
+  assert.equal(withEvents.forceExitMs, c.forceExitMs + withEvents.completionTimeoutMs);
+  assert.ok(ecosystem.kill_timeout > withEvents.forceExitMs, `kill_timeout ${ecosystem.kill_timeout} must exceed forceExitMs ${withEvents.forceExitMs}`);
   assert.equal(ecosystem.wait_ready, true);
   const dockerfile = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
   assert.match(dockerfile, /^HEALTHCHECK /m);

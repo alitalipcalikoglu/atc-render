@@ -12,6 +12,11 @@ files. Fonts (DejaVu) are vendored in `fonts/`.
   the host they name, without following redirects. Without it those two features answer
   `400 MEDIA_DISABLED`; everything else works.
 - **atc-audit** (`AUDIT_URL` + `AUDIT_API_KEY`, optional): event forwarding, off the request path.
+- **Completion events** (optional, each independent): `COMPLETION_WEBHOOK_URL` + `COMPLETION_WEBHOOK_SECRET`
+  (a signed POST to one receiver: https only, host on `COMPLETION_WEBHOOK_ALLOWED_HOSTS`, public addresses
+  unless `COMPLETION_WEBHOOK_ALLOW_PRIVATE=true`, address pinned) and/or **atc-webhook-out**
+  (`WEBHOOK_OUT_URL` + `WEBHOOK_OUT_API_KEY`, `POST /v1/events`). Best effort, off the request path, bounded by
+  `COMPLETION_TIMEOUT_MS`; a failure is logged and counted, never changes the job.
 - Runtime library: `pdfkit` 0.20.2 (pure JS; brings fontkit, linebreak, png-js, fflate,
   @noble/hashes, @noble/ciphers). It is only ever given Buffers, never paths or URLs.
 
@@ -31,10 +36,12 @@ error: 'a dependency is not ready' }` and logs the cause (never returned: the ro
 
 ## Graceful shutdown
 `SIGTERM`/`SIGINT`: stop the retention timer → HTTP drains (in-flight renders finish, bounded by
-`RENDER_TIMEOUT_MS` 15 s, and their media upload by `MEDIA_TIMEOUT_MS` 10 s) → the job runner and the
-worker pool stop → `audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the buffered audit events with backoff until the buffer is empty or the budget is spent) → `audit.close()` (one last request per pending batch, no backoff; what still fails is lost and logged once) → database closes. The force-exit budget is derived, not fixed: `Config.forceExitMs` =
-`RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `AUDIT_DRAIN_MS` (5 000) + 5 000 margin = 35 000 ms by default;
-PM2 `kill_timeout` is 40 s and must stay above it (`test/shutdown.test.js` checks the default). An
+`RENDER_TIMEOUT_MS` 15 s, and their media upload by `MEDIA_TIMEOUT_MS` 10 s) → the job runner stops taking jobs and
+waits for the running ones and their completion announcements (`COMPLETION_TIMEOUT_MS` 5 s, every target and
+retry together) → the worker pool stops → `audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the buffered audit events with backoff until the buffer is empty or the budget is spent) → `audit.close()` (one last request per pending batch, no backoff; what still fails is lost and logged once) → database closes. The force-exit budget is derived, not fixed: `Config.forceExitMs` =
+`RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `COMPLETION_TIMEOUT_MS` (only with completion events configured) +
+`AUDIT_DRAIN_MS` (5 000) + 5 000 margin = 35 000 ms by default, 40 000 ms with completion events on;
+PM2 `kill_timeout` is 45 s (`docker stop -t 45`) and must stay above it (`test/shutdown.test.js` checks both defaults). An
 unhandled rejection runs the same steps and exits 1.
 
 ## Resource limits
@@ -50,7 +57,9 @@ blocks and every 50 table rows; a single block is not interrupted). `MEDIA_TIMEO
 media call.
 
 ## Retry policy
-None. A failed media call fails the render (`MEDIA_ERROR` 502 or `RENDER_FAILED` 422); callers retry.
+None for media: a failed media call fails the render (`MEDIA_ERROR` 502 or `RENDER_FAILED` 422); callers retry.
+Completion events retry transient failures (network, 408/425/429/5xx) with backoff inside `COMPLETION_TIMEOUT_MS`;
+atc-webhook-out deduplicates by the event id sent as `Idempotency-Key`.
 
 ## Idempotency
 Rendering is deterministic for a version and data apart from the PDF creation date; `store: true`

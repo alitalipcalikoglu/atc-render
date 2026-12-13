@@ -74,12 +74,12 @@ export class JobStore {
   requeue(id) { this.stmt.requeue.run(id); }
   /** Jobs left running by a crash go back to the queue. */
   recover() { return Number(this.stmt.recover.run().changes); }
-  /** @param {string} id @param {{ pages: number, bytes: number, pdf: Buffer|null, fileId: string|null, url: string|null, urlExpiresAt: number|null }} r @param {number} now */
-  succeed(id, r, now) { this.stmt.succeed.run(r.pages, r.bytes, r.pdf, r.fileId, r.url, r.urlExpiresAt, now, id); }
+  /** False when the job is no longer running (cancelled meanwhile). @param {string} id @param {{ pages: number, bytes: number, pdf: Buffer|null, fileId: string|null, url: string|null, urlExpiresAt: number|null }} r @param {number} now */
+  succeed(id, r, now) { return Number(this.stmt.succeed.run(r.pages, r.bytes, r.pdf, r.fileId, r.url, r.urlExpiresAt, now, id).changes) === 1; }
   /** A newly signed media URL. @param {string} id @param {string} url @param {number|null} expiresAt */
   resign(id, url, expiresAt) { this.stmt.resign.run(url, expiresAt, id); }
-  /** @param {string} id @param {string} code @param {string} message @param {number} now */
-  fail(id, code, message, now) { this.stmt.fail.run(code, message.slice(0, 500), now, id); }
+  /** False when the job is no longer running. @param {string} id @param {string} code @param {string} message @param {number} now */
+  fail(id, code, message, now) { return Number(this.stmt.fail.run(code, message.slice(0, 500), now, id).changes) === 1; }
   pending() { return Number(/** @type {{ n: number }} */ (this.stmt.pending.get()).n); }
   /** @returns {Record<string, number>} */
   counts() { return Object.fromEntries(/** @type {{ status: string, n: number }[]} */ (this.stmt.counts.all()).map((r) => [r.status, Number(r.n)])); }
