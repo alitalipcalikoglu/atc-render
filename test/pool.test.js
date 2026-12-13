@@ -70,3 +70,10 @@ test('pool: closing fails queued work and stops the threads', async () => {
   await pool.close();
   await assert.rejects(renderer.render({ blocks: [{ type: 'text', text: 'late' }] }, {}), fails('RENDER_FAILED'));
 });
+
+test('pool: the deadline covers the wait for a thread; work that waited past RENDER_TIMEOUT_MS is refused instead of started', async () => {
+  const { pool } = pooled({}, 1);
+  await assert.rejects(pool.run({ layout: {}, data: {}, meta: {}, images: new Map(), deadline: Date.now() - 1 }), fails('RENDER_TIMEOUT'));
+  assert.deepEqual([pool.stats.expired, pool.stats.runs], [1, 0], 'nothing was posted to a worker');
+  await pool.close();
+});

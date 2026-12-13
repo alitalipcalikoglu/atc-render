@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { RenderError } from '../src/domain/errors.js';
+import { ImageLoader } from '../src/pdf/images.js';
 import { TemplateText } from '../src/domain/template-text.js';
 import { PdfText } from './pdf-text.js';
 import { PNG, fakeMedia, testSystem } from './helpers.js';
@@ -132,4 +133,60 @@ test('RenderService: versions are immutable and numbered, data cap, concurrency,
   assert.ok(st.last24h.pages >= 4 && st.last24h.avgMs >= 0);
   service.delete('invoice');
   assert.throws(() => service.template('invoice'), fails('TEMPLATE_NOT_FOUND'));
+});
+
+/** PNG signature + IHDR declaring the given size (header only; the loader reads no further). @param {number} w @param {number} h */
+function pngHeader(w, h) {
+  const b = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.writeUInt32BE(13, 8); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b;
+}
+/** JPEG with an APP0 segment then a SOF0 frame header of the given size. @param {number} w @param {number} h */
+function jpegHeader(w, h) {
+  const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
+  const sof = Buffer.alloc(19); sof.set([0xff, 0xc0, 0x00, 0x11, 0x08]); sof.writeUInt16BE(h, 5); sof.writeUInt16BE(w, 7);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof]);
+}
+
+test('images: the pixel cap is read from the header, so a small file cannot declare a huge bitmap; dejavu is the accepted default font; a failed upload is logged as a failure', async () => {
+  const t = testSystem(media.url, { MAX_IMAGE_PIXELS: '1000000' });
+  const loader = new ImageLoader({ media: null, limits: t.config.limits });
+  const load = (/** @type {Buffer} */ b) => loader.load([{ block: { type: 'image', data: b.toString('base64') }, path: 'blocks[0]' }], new AbortController().signal);
+  await assert.rejects(load(pngHeader(20_000, 20_000)), (e) => e instanceof RenderError && e.code === 'IMAGE_TOO_LARGE' && /20000x20000/.test(e.message));
+  await assert.rejects(load(jpegHeader(4_000, 4_000)), (e) => e instanceof RenderError && e.code === 'IMAGE_TOO_LARGE' && /pixels/.test(e.message));
+  assert.deepEqual(ImageLoader.dimensions(PNG, 'png'), { width: 58, height: 58 });
+  assert.equal((await load(PNG)).size, 1, 'a real small image passes');
+  assert.deepEqual(ImageLoader.dimensions(jpegHeader(640, 480), 'jpeg'), { width: 640, height: 480 });
+
+  const layout = { page: { font: 'dejavu' }, blocks: [{ type: 'text', text: 'Merhaba' }] };
+  const out = await t.service.preview({ layout, data: {} }, 'tester');
+  assert.ok(out.pdf.length > 100, 'dejavu names the built-in faces instead of UNKNOWN_FONT');
+  assert.throws(() => t.service.create({ name: 'nofont', layout: { page: { font: 'comic' }, blocks: [] } }, 'tester'), (e) => e instanceof RenderError && e.code === 'UNKNOWN_FONT');
+
+  t.service.create({ name: 'inv', layout }, 'tester');
+  /** @type {any[]} */ const seen = [];
+  const record = t.log.record.bind(t.log);
+  t.log.record = (/** @type {any} */ r, /** @type {number} */ now) => { seen.push(r); record(r, now); };
+  /** @type {any} */ (t.service).media = { store: async () => { throw new RenderError('MEDIA_ERROR', 'atc-media answered 503'); } };
+  await assert.rejects(t.service.render({ template: 'inv', store: true }, 'tester'), (e) => e instanceof RenderError && e.code === 'MEDIA_ERROR');
+  assert.deepEqual(seen.map((r) => [r.ok, r.errorCode ?? null, r.stored ?? false]), [[false, 'MEDIA_ERROR', false]], 'one log line, a failure, never a stored success');
+  const before = t.service.counters.renders;
+  /** @type {any} */ (t.service).media = { store: async () => ({ fileId: 'f1', url: 'https://media.example/f1', expiresAt: '2030-01-01T00:00:00.000Z' }) };
+  const stored = await t.service.render({ template: 'inv', store: true }, 'tester');
+  assert.deepEqual([stored.stored?.fileId, seen.at(-1).ok, seen.at(-1).stored, t.service.counters.renders - before], ['f1', true, true, 1]);
+});
+
+test('templates: a version pinned by a queued job survives the prune', async () => {
+  const { JobStore } = await import('../src/store/job-store.js');
+  const t = testSystem(media.url, { MAX_VERSIONS: '2' });
+  const layout = { blocks: [{ type: 'text', text: 'v' }] };
+  t.service.create({ name: 'inv', layout }, 'tester');
+  t.service.publish('inv', { layout }, 'tester'); // v2
+  const jobs = new JobStore(t.db);
+  jobs.insert({ id: 'rnd_pinned', owner: 'k', actor: 'tester', template: 'inv', version: 1, data: '{}', filename: 'pinned.pdf', store: false }, Date.now());
+  t.service.publish('inv', { layout }, 'tester'); // v3: would prune v1
+  assert.ok(t.templates.version('inv', 1), 'v1 is pinned by the queued job');
+  t.service.publish('inv', { layout }, 'tester'); // v4: prunes v2, keeps v1
+  assert.deepEqual([t.templates.version('inv', 1) !== undefined, t.templates.version('inv', 2) !== undefined], [true, false]);
 });

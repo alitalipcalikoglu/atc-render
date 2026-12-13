@@ -23,7 +23,7 @@ export class RenderPool {
     this.queue = [];
     this.nextId = 1;
     this.closed = false;
-    this.stats = { runs: 0, killed: 0, crashed: 0 };
+    this.stats = { runs: 0, killed: 0, crashed: 0, expired: 0 };
   }
 
   /** Start the threads. */
@@ -47,11 +47,13 @@ export class RenderPool {
   }
 
   /**
-   * @param {{ layout: any, data: unknown, meta: { title?: string }, images: Map<string, Buffer> }} payload
+   * @param {{ layout: any, data: unknown, meta: { title?: string }, images: Map<string, Buffer>, deadline?: number }} payload  `deadline`: epoch ms the whole render must finish by (default now + RENDER_TIMEOUT_MS).
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
   run(payload) {
     if (this.closed) return Promise.reject(new RenderError('RENDER_FAILED', 'the render pool is closed'));
+    // One deadline for the whole render: time spent waiting for a free thread counts against it too.
+    payload.deadline ??= Date.now() + this.limits.renderTimeoutMs;
     return new Promise((resolve, reject) => {
       this.queue.push({ payload, resolve, reject });
       this.#pump();
@@ -62,12 +64,18 @@ export class RenderPool {
     for (const slot of this.slots) {
       if (slot.job || this.queue.length === 0) continue;
       const next = /** @type {NonNullable<(typeof this.queue)[number]>} */ (this.queue.shift());
+      const left = next.payload.deadline - Date.now();
+      if (left <= 0) {
+        this.stats.expired += 1;
+        next.reject(new RenderError('RENDER_TIMEOUT', `render waited for a free thread past RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`));
+        continue;
+      }
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.stats.killed += 1;
         this.#replace(slot);
         next.reject(new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`));
-      }, this.limits.renderTimeoutMs + RenderPool.GRACE_MS);
+      }, left + RenderPool.GRACE_MS);
       timer.unref();
       slot.job = { id, resolve: next.resolve, reject: next.reject, timer };
       this.stats.runs += 1;

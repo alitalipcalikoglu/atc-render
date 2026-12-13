@@ -21,5 +21,6 @@ test('Config: rejects bad input', () => {
   bad({ MEDIA_API_KEY: '' }, /must be set together/);
   bad({ MEDIA_URL: 'ftp://x' }, /absolute http/);
   bad({ MAX_TOTAL_IMAGE_BYTES: '2048', MAX_IMAGE_BYTES: '4096' }, />= MAX_IMAGE_BYTES/);
+  bad({ MAX_IMAGE_PIXELS: '10' }, /MAX_IMAGE_PIXELS/);
   bad({ TLS_CERT_PATH: '/c.pem' }, /must be set together/);
 });

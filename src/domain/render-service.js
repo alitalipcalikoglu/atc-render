@@ -1,4 +1,5 @@
 import { RenderError } from './errors.js';
+import { Renderer } from '../pdf/renderer.js';
 
 /** @typedef {import('../types.js').Layout} Layout */
 
@@ -41,7 +42,7 @@ export class RenderService {
   /** @param {unknown} layout */
   #layoutJson(layout) {
     const font = /** @type {Layout} */ (layout).page?.font;
-    if (font !== undefined && !Object.hasOwn(this.renderer.fonts, font)) throw new RenderError('UNKNOWN_FONT', `font "${font}" is not installed (FONTS_DIR)`, { font, installed: Object.keys(this.renderer.fonts) });
+    if (font !== undefined && font !== Renderer.DEFAULT_FONT && !Object.hasOwn(this.renderer.fonts, font)) throw new RenderError('UNKNOWN_FONT', `font "${font}" is not installed (FONTS_DIR)`, { font, installed: Object.keys(this.renderer.fonts) });
     const json = JSON.stringify(layout);
     if (Buffer.byteLength(json) > this.limits.maxLayoutBytes) throw new RenderError('LAYOUT_TOO_LARGE', `layout exceeds MAX_LAYOUT_BYTES (${this.limits.maxLayoutBytes})`);
     return json;
@@ -102,8 +103,18 @@ export class RenderService {
     const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { template: v.name, version: v.version, title: input.filename ?? v.name, store: Boolean(input.store), actor });
     const filename = RenderService.filename(input.filename ?? `${v.name}-v${v.version}`);
     if (!input.store) return { ...result, filename, version: v.version, stored: null };
-    const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec);
-    return { ...result, filename, version: v.version, stored };
+    // The log line for a stored render is written here, after the upload, so that a failed upload is
+    // recorded as a failure (MEDIA_ERROR) and never as a stored success.
+    try {
+      const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec);
+      this.log.record({ template: v.name, version: v.version, ok: true, ms: result.ms, pages: result.pages, bytes: result.pdf.length, stored: true, actor }, this.now());
+      return { ...result, filename, version: v.version, stored };
+    } catch (err) {
+      this.counters.failed++;
+      this.counters.renders--;
+      this.log.record({ template: v.name, version: v.version, ok: false, errorCode: err instanceof RenderError ? err.code : 'MEDIA_ERROR', ms: result.ms, actor }, this.now());
+      throw err;
+    }
   }
 
   /** Unsaved layout (already schema-validated by the route). @param {{ layout: Layout, data?: unknown }} input @param {string} actor */
@@ -130,7 +141,8 @@ export class RenderService {
     try {
       const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title });
       const ms = performance.now() - started;
-      this.log.record({ template: meta.template, version: meta.version, ok: true, ms, pages, bytes: pdf.length, stored: meta.store, actor: meta.actor }, this.now());
+      // A render that is to be stored is logged by `render()` once the upload has settled.
+      if (!meta.store) this.log.record({ template: meta.template, version: meta.version, ok: true, ms, pages, bytes: pdf.length, stored: false, actor: meta.actor }, this.now());
       this.counters.renders++;
       this.counters.pages += pages;
       return { pdf, pages, ms: Math.round(ms) };

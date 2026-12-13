@@ -20,7 +20,7 @@
 | `RENDER_FAILED` | table `rows` not an array, a row taller than a page, too many rows, QR value too long (213 bytes), media file not found |
 | `TOO_MANY_PAGES` | more than `MAX_PAGES` (50) |
 | `TOO_MANY_IMAGES` | more than `MAX_IMAGES` (20) image blocks drawn |
-| `IMAGE_TOO_LARGE` | an image over `MAX_IMAGE_BYTES` (2 MiB) or all images over `MAX_TOTAL_IMAGE_BYTES` (10 MiB) |
+| `IMAGE_TOO_LARGE` | an image over `MAX_IMAGE_BYTES` (2 MiB), over `MAX_IMAGE_PIXELS` (25 MP, width x height from the header), or all images over `MAX_TOTAL_IMAGE_BYTES` (10 MiB) |
 | `IMAGE_UNSUPPORTED` | not PNG or JPEG (checked by magic bytes) |
 | `RENDER_TIMEOUT` | over `RENDER_TIMEOUT_MS` (15 s), checked between blocks and every 50 table rows |
 | `PDF_TOO_LARGE` | output over `MAX_PDF_BYTES` (20 MiB) |

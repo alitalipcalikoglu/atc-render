@@ -68,10 +68,10 @@ All `/v1/*` routes and `/metrics` need `Authorization: Bearer <secret>`.
 | GET | `/v1/renders/:id` | read | Job status, `error`, `result` (`{ download }` or, with `store`, `{ fileId, url, expiresAt }`) |
 | POST | `/v1/renders/:id/cancel` | write | Cancel a queued job (`409 INVALID_STATE` once it runs) |
 | GET | `/v1/renders/:id/pdf` | read | The finished PDF; `409 JOB_NOT_READY` until then |
-| GET | `/v1/fonts` | read | `{ default: "dejavu", items }`: families a layout can name in `page.font` |
+| GET | `/v1/fonts` | read | `{ default: "dejavu", items }`: families a layout can name in `page.font` (`dejavu` itself is accepted and keeps the built-in faces) |
 | GET | `/v1/stats` | read | Templates; last 24 h renders, failures by code, average ms, pages, bytes, stored, per template |
 
-PDF responses carry `content-disposition: attachment`, `content-security-policy: default-src 'none'; sandbox`, `x-render-pages` and `x-render-ms`. Errors are `{ "error": { "code", "message", "details"? } }`: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `MEDIA_DISABLED` (400); `TEMPLATE_NOT_FOUND`, `VERSION_NOT_FOUND` (404); `TEMPLATE_EXISTS` (409); `DATA_TOO_LARGE`, `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502).
+PDF responses carry `content-disposition: attachment`, `content-security-policy: default-src 'none'; sandbox`, `x-render-pages` and `x-render-ms`. Errors are `{ "error": { "code", "message", "details"? } }`: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `UNKNOWN_FONT`, `MEDIA_DISABLED` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `TEMPLATE_NOT_FOUND`, `VERSION_NOT_FOUND`, `JOB_NOT_FOUND` (404); `TEMPLATE_EXISTS`, `JOB_NOT_READY`, `INVALID_STATE` (409); `DATA_TOO_LARGE`, `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY`, `QUEUE_FULL`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502). `RENDER_TIMEOUT_MS` covers the whole render, including the wait for a free drawing thread.
 
 ## Conventions
 
@@ -95,12 +95,12 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `MEDIA_TIMEOUT_MS`, `DOWNLOAD_TTL_SEC` | `10000`, `300` | Per media call; signed URL lifetime for stored renders |
 | `MAX_PAGES`, `MAX_TABLE_ROWS` | `50`, `5000` | Per document, per table |
 | `MAX_DATA_BYTES`, `MAX_LAYOUT_BYTES` | `262144`, `131072` | JSON size of data and of a layout |
-| `MAX_IMAGES`, `MAX_IMAGE_BYTES`, `MAX_TOTAL_IMAGE_BYTES` | `20`, `2097152`, `10485760` | Image caps per document |
+| `MAX_IMAGES`, `MAX_IMAGE_BYTES`, `MAX_TOTAL_IMAGE_BYTES`, `MAX_IMAGE_PIXELS` | `20`, `2097152`, `10485760`, `25000000` | Image caps per document; the pixel cap (width x height, read from the PNG/JPEG header) bounds decoding memory, which the byte caps alone do not |
 | `MAX_PDF_BYTES` | `20971520` | Output cap |
 | `RENDER_TIMEOUT_MS`, `RENDER_CONCURRENCY` | `15000`, `4` | Per render; parallel renders (more answer 429) |
 | `RENDER_WORKERS` | `2` | Worker threads that draw PDFs (`0` = in the main thread). Drawing never blocks health checks or other requests, and a worker whose render outlives `RENDER_TIMEOUT_MS` (plus a second) is killed and replaced |
 | `MAX_VERSIONS`, `RENDER_LOG_DAYS` | `100`, `30` | Versions kept per template; render log retention |
-| `RENDER_JOB_CONCURRENCY`, `RENDER_QUEUE_MAX`, `RENDER_JOB_HOURS` | `1`, `100`, `24` | Asynchronous jobs drawn at once (each takes one of the `RENDER_CONCURRENCY` slots, so it must not exceed it); queued plus running jobs before `429 QUEUE_FULL`; how long finished jobs and their PDFs are kept |
+| `RENDER_JOB_CONCURRENCY`, `RENDER_QUEUE_MAX`, `RENDER_JOB_HOURS` | `1`, `100`, `24` | Asynchronous jobs drawn at once (each takes one of the `RENDER_CONCURRENCY` slots, so it must not exceed it); queued plus running jobs before `429 QUEUE_FULL`; how long finished jobs and their PDFs are kept. A finished job without `store: true` keeps its PDF inline in SQLite, so the file can reach `RENDER_QUEUE_MAX` x `MAX_PDF_BYTES` (2 GiB at the defaults) in the worst case; use `store: true` for large or many documents. |
 | `FONTS_DIR` | empty | Directory of extra TrueType/OpenType families (`<Family>.ttf` or `-Regular`, optional `-Bold`, `-Italic`, `-BoldItalic`); a layout picks one with `page.font`. Every file is opened at startup; a broken one fails startup |
 | `DB_PATH`, `DB_BACKUP_DIR`, `BODY_LIMIT`, `RATE_LIMIT_MAX` | `./data/render.db`, –, `4194304`, `600` | |
 | `TRUST_PROXY`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `LOG_LEVEL` | | As in every service |

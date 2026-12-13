@@ -14,6 +14,7 @@
  * @property {number} maxImages           Image blocks actually drawn per document.
  * @property {number} maxImageBytes       Per image.
  * @property {number} maxTotalImageBytes  Per document.
+ * @property {number} maxImagePixels      Per image, width x height from the header.
  * @property {number} maxPdfBytes
  * @property {number} maxTableRows        Rows per table block.
  * @property {number} renderTimeoutMs

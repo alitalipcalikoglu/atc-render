@@ -27,7 +27,7 @@ Put TrueType or OpenType files in a directory and point `FONTS_DIR` at it:
 FONTS_DIR=/srv/render-fonts
 ```
 
-Each family needs a regular face (`<Family>.ttf` or `<Family>-Regular.ttf`); missing bold or italic faces fall back to it, `-Oblique` counts as italic. The family id is the lower-cased file stem: `inter`, `notosansjp`. `sans`, `mono` and `dejavu` are reserved. Every file is opened at startup, so a broken file stops the service with a configuration error instead of failing renders later. Restart after adding fonts.
+Each family needs a regular face (`<Family>.ttf` or `<Family>-Regular.ttf`); missing bold or italic faces fall back to it, `-Oblique` counts as italic. The family id is the lower-cased file stem: `inter`, `notosansjp`. `sans`, `mono` and `dejavu` are reserved; `page.font: "dejavu"` is accepted and means the built-in default. Every file is opened at startup, so a broken file stops the service with a configuration error instead of failing renders later. Restart after adding fonts.
 
 List what a layout can use:
 

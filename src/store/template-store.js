@@ -21,7 +21,8 @@ export class TemplateStore {
       insertVersion: db.prepare('INSERT INTO template_versions (name, version, layout, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
       version: db.prepare(`SELECT ${V}, layout FROM template_versions WHERE name = ? AND version = ?`),
       versions: db.prepare(`SELECT ${V} FROM template_versions WHERE name = ? ORDER BY version DESC`),
-      prune: db.prepare('DELETE FROM template_versions WHERE name = ? AND version <= ?'),
+      // A version a queued or running job is pinned to survives the prune; it goes with the next publish after the job is done.
+      prune: db.prepare("DELETE FROM template_versions WHERE name = ? AND version <= ? AND version NOT IN (SELECT version FROM jobs WHERE template = ? AND status IN ('queued', 'running'))"),
       count: db.prepare('SELECT COUNT(*) AS n FROM templates'),
     };
   }
@@ -60,7 +61,7 @@ export class TemplateStore {
     const version = t.latest_version + 1;
     this.stmt.insertVersion.run(name, version, layout, note, actor, now);
     this.stmt.bump.run(version, now, name);
-    this.stmt.prune.run(name, version - keep);
+    this.stmt.prune.run(name, version - keep, name);
     return version;
   }
 

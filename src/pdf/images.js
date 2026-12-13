@@ -14,6 +14,28 @@ export class ImageLoader {
     this.limits = limits;
   }
 
+  /**
+   * Pixel size from the header (PNG IHDR; the first JPEG SOF segment), or null when it cannot be read.
+   * The byte cap alone does not bound decoding: a 2 MiB PNG can be 20 000 x 20 000 pixels.
+   * @param {Buffer} b @param {'png'|'jpeg'} kind
+   * @returns {{ width: number, height: number }|null}
+   */
+  static dimensions(b, kind) {
+    if (kind === 'png') return b.length >= 24 && b.toString('latin1', 12, 16) === 'IHDR' ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : null;
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1];
+      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xff) { i += marker === 0xff ? 1 : 2; continue; }
+      const len = b.readUInt16BE(i + 2);
+      const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (sof) return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+      if (marker === 0xda || marker === 0xd9) return null; // scan data or end before any frame header
+      i += 2 + len;
+    }
+    return null;
+  }
+
   /** @param {Buffer} b */
   static kind(b) {
     if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
@@ -41,7 +63,11 @@ export class ImageLoader {
         if (!this.media) throw new RenderError('MEDIA_DISABLED', 'image blocks with fileId need MEDIA_URL and MEDIA_API_KEY', { block: path });
         bytes = await this.media.image(block.fileId, this.limits.maxImageBytes, signal, path);
       }
-      if (!ImageLoader.kind(bytes)) throw new RenderError('IMAGE_UNSUPPORTED', 'images must be PNG or JPEG', { block: path });
+      const kind = ImageLoader.kind(bytes);
+      if (!kind) throw new RenderError('IMAGE_UNSUPPORTED', 'images must be PNG or JPEG', { block: path });
+      const dim = ImageLoader.dimensions(bytes, kind);
+      if (!dim) throw new RenderError('IMAGE_UNSUPPORTED', 'image header is unreadable', { block: path });
+      if (dim.width * dim.height > this.limits.maxImagePixels) throw new RenderError('IMAGE_TOO_LARGE', `image is ${dim.width}x${dim.height} pixels, over MAX_IMAGE_PIXELS (${this.limits.maxImagePixels})`, { block: path, width: dim.width, height: dim.height });
       total += bytes.length;
       if (total > this.limits.maxTotalImageBytes) throw new RenderError('IMAGE_TOO_LARGE', `images exceed ${this.limits.maxTotalImageBytes} bytes per document`, { block: path });
       out.set(path, bytes);

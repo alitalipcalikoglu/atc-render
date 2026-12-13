@@ -72,6 +72,7 @@ export class Config {
         maxImages: r.integer('MAX_IMAGES', 20, { min: 0, max: 500 }),
         maxImageBytes,
         maxTotalImageBytes,
+        maxImagePixels: r.integer('MAX_IMAGE_PIXELS', 25_000_000, { min: 10_000 }),
         maxPdfBytes: r.integer('MAX_PDF_BYTES', 20_971_520, { min: 65_536 }),
         maxTableRows: r.integer('MAX_TABLE_ROWS', 5_000, { min: 1 }),
         renderTimeoutMs: r.integer('RENDER_TIMEOUT_MS', 15_000, { min: 500 }),

@@ -15,6 +15,9 @@ import { QrCode, QrTooLongError } from './qr-code.js';
  * deadline and the page cap.
  */
 export class Renderer {
+  /** The built-in family (`GET /v1/fonts` reports it as `default`); naming it in `page.font` keeps the DejaVu faces. */
+  static DEFAULT_FONT = 'dejavu';
+
   static FONTS_DIR = fileURLToPath(new URL('../../fonts/', import.meta.url));
   static FONTS = {
     sans: 'DejaVuSans.ttf',
@@ -53,11 +56,12 @@ export class Renderer {
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
   async render(layout, data, meta = {}) {
+    const deadline = Date.now() + this.limits.renderTimeoutMs;
     const signal = AbortSignal.timeout(this.limits.renderTimeoutMs);
     const blocks = Renderer.visible(layout, data);
     // Images come over the network, so they are loaded here; the drawing is CPU work and runs in a worker thread when a pool is configured.
     const images = await this.images.load(blocks.filter(({ block }) => block.type === 'image'), signal);
-    if (this.pool) return this.pool.run({ layout, data, meta, images });
+    if (this.pool) return this.pool.run({ layout, data, meta, images, deadline });
     return this.draw(layout, data, meta, images);
   }
 
@@ -77,7 +81,7 @@ export class Renderer {
       info: { Title: meta.title ?? 'Document', Producer: 'atc-render', Creator: 'atc-render' },
     });
     for (const [name, file] of Object.entries(Renderer.FONTS)) doc.registerFont(name, `${Renderer.FONTS_DIR}${file}`);
-    if (page.font) {
+    if (page.font && page.font !== Renderer.DEFAULT_FONT) {
       // A FONTS_DIR family replaces the sans faces for the whole document; mono stays DejaVu.
       const f = Object.hasOwn(this.fonts, page.font) ? this.fonts[page.font] : null;
       if (!f) throw new RenderError('UNKNOWN_FONT', `font "${page.font}" is not installed (FONTS_DIR)`, { font: page.font });
