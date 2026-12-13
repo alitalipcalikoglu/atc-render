@@ -459,9 +459,13 @@ paths:
   /v1/renders/{id}/cancel:
     post:
       operationId: atc-render.jobs.cancel
-      summary: Cancel a queued render job
+      summary: Cancel a queued or running render job
       x-required-role: write
-      description: Only a `queued` job can be cancelled; a running one finishes (`409 INVALID_STATE`). The job stays listed as `cancelled` until retention removes it.
+      description: >
+        A `queued` job is dropped from the queue; a `running` one is stopped at once: its worker thread
+        is terminated and replaced (in-thread drawing stops at the next block) and an upload to media is
+        aborted. The answer already shows `cancelled`, and the render's late outcome never overwrites it.
+        A finished job answers `409 INVALID_STATE`. The job stays listed until retention removes it.
       tags: [jobs]
       parameters:
         - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/JobId" } }
@@ -479,7 +483,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: "`JOB_NOT_FOUND` (unknown, purged, or another key's job).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
-        "409": { description: "`INVALID_STATE`: the job is not queued.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`INVALID_STATE`: the job has already finished (succeeded, failed or cancelled).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
 
   /v1/renders/{id}/pdf:
     get:
@@ -667,7 +671,8 @@ components:
                 Stable machine-readable error code: `VALIDATION_FAILED`, `INVALID_LAYOUT`, `UNKNOWN_FONT`,
                 `MEDIA_DISABLED` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `TEMPLATE_NOT_FOUND`,
                 `VERSION_NOT_FOUND`, `JOB_NOT_FOUND`, `NOT_FOUND` (unknown route, 404); `TEMPLATE_EXISTS`, `JOB_NOT_READY`,
-                `INVALID_STATE`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS` (409); `DATA_TOO_LARGE`,
+                `INVALID_STATE`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS`, `CANCELLED` (never an HTTP answer: the
+                render-log and metrics code of a cancelled job's render) (409); `DATA_TOO_LARGE`,
                 `LAYOUT_TOO_LARGE` (413); `RENDER_FAILED`, `TOO_MANY_PAGES`, `TOO_MANY_IMAGES`, `IMAGE_TOO_LARGE`,
                 `IMAGE_UNSUPPORTED`, `RENDER_TIMEOUT`, `PDF_TOO_LARGE` (422); `BUSY` (every drawing thread is held by
                 synchronous renders), `QUEUE_FULL`, `RATE_LIMITED` (429); `MEDIA_ERROR` (502).

@@ -28,8 +28,10 @@ export class JobRunner {
     this.now = now;
     this.running = 0;
     this.stopped = true;
-    /** @type {Set<Promise<void>>} */
+    /** @type {Set<Promise<unknown>>} */
     this.inFlight = new Set();
+    /** Running jobs by id, so a cancel can stop the render. @type {Map<string, AbortController>} */
+    this.controllers = new Map();
     /** @type {NodeJS.Timeout|null} */
     this.retry = null;
   }
@@ -74,10 +76,16 @@ export class JobRunner {
     return j;
   }
 
-  /** @param {string} id @param {string} owner @returns {JobRow} */
+  /**
+   * Cancel a queued or running job. A running render is stopped at once: its pool worker is terminated
+   * and replaced (or, drawing in the main thread, it stops at the next block), an upload to media is
+   * aborted. The job is `cancelled` as soon as this returns; the render's late outcome is dropped.
+   * @param {string} id @param {string} owner @returns {JobRow}
+   */
   cancel(id, owner) {
     const j = this.get(id, owner);
-    if (!this.jobs.cancel(id, this.now())) throw new RenderError('INVALID_STATE', `only a queued job can be cancelled; this one is ${j.status}`, { status: j.status });
+    if (!this.jobs.cancel(id, this.now())) throw new RenderError('INVALID_STATE', `only a queued or running job can be cancelled; this one is ${j.status}`, { status: j.status });
+    this.controllers.get(id)?.abort(new RenderError('CANCELLED', 'the render job was cancelled'));
     return /** @type {JobRow} */ (this.jobs.get(id));
   }
 
@@ -113,8 +121,11 @@ export class JobRunner {
       const job = this.jobs.claimNext(this.now());
       if (!job) return;
       this.running++;
-      const p = this.#run(job).then((busy) => {
+      const controller = new AbortController();
+      this.controllers.set(job.id, controller);
+      const p = this.#run(job, controller.signal).then((busy) => {
         this.running--;
+        this.controllers.delete(job.id);
         this.inFlight.delete(p);
         // BUSY: every render slot is held by synchronous requests; try again shortly, not in a loop.
         if (!busy) this.pump();
@@ -124,10 +135,10 @@ export class JobRunner {
     }
   }
 
-  /** @param {JobRow} job @returns {Promise<boolean>} true when the job went back to the queue because no render slot was free. */
-  async #run(job) {
+  /** @param {JobRow} job @param {AbortSignal} signal @returns {Promise<boolean>} true when the job went back to the queue because no render slot was free. */
+  async #run(job, signal) {
     try {
-      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes });
+      const r = await this.service.render({ template: job.template, version: job.version, data: JSON.parse(job.data), filename: job.filename, store: job.store === 1 }, job.actor, { storeAbove: this.options.inlineMaxBytes, signal });
       this.jobs.succeed(job.id, {
         pages: r.pages, bytes: r.pdf.length, pdf: r.stored ? null : r.pdf,
         fileId: r.stored?.fileId ?? null, url: r.stored?.url ?? null, urlExpiresAt: r.stored?.expiresAt ? Date.parse(r.stored.expiresAt) : null,
@@ -137,6 +148,7 @@ export class JobRunner {
         this.jobs.requeue(job.id);
         return true;
       }
+      if (signal.aborted) return false; // cancelled: the job row already says so
       if (!(err instanceof RenderError)) this.log.error({ err, jobId: job.id }, 'render job failed');
       this.jobs.fail(job.id, err instanceof RenderError ? err.code : 'INTERNAL_ERROR', err instanceof Error ? err.message : String(err), this.now());
     }

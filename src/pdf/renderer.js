@@ -53,25 +53,29 @@ export class Renderer {
    * @param {Layout} layout
    * @param {unknown} data
    * @param {{ title?: string }} [meta]
+   * @param {{ signal?: AbortSignal }} [opts]  `signal`: a job cancel; image fetches stop, a pool worker is killed, an in-thread draw stops at the next block.
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
-  async render(layout, data, meta = {}) {
+  async render(layout, data, meta = {}, { signal: cancel } = {}) {
     const deadline = Date.now() + this.limits.renderTimeoutMs;
-    const signal = AbortSignal.timeout(this.limits.renderTimeoutMs);
+    const timeout = AbortSignal.timeout(this.limits.renderTimeoutMs);
+    const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
     const blocks = Renderer.visible(layout, data);
     // Images come over the network, so they are loaded here; the drawing is CPU work and runs in a worker thread when a pool is configured.
     const images = await this.images.load(blocks.filter(({ block }) => block.type === 'image'), signal);
-    if (this.pool) return this.pool.run({ layout, data, meta, images, deadline });
-    return this.draw(layout, data, meta, images);
+    if (cancel?.aborted) throw cancel.reason;
+    if (this.pool) return this.pool.run({ layout, data, meta, images, deadline }, cancel);
+    return this.draw(layout, data, meta, images, cancel);
   }
 
   /**
    * The synchronous drawing step: nothing but CPU, so it can run in a worker thread. The deadline is checked
    * between blocks; with a pool the worker is also killed from outside when the time is up.
    * @param {Layout} layout @param {unknown} data @param {{ title?: string }} meta @param {Map<string, Buffer>} images
+   * @param {AbortSignal} [cancel]  Checked with the deadline between blocks (in-thread drawing; a pool kills its worker instead).
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
-  async draw(layout, data, meta, images) {
+  async draw(layout, data, meta, images, cancel) {
     const deadline = this.now() + this.limits.renderTimeoutMs;
     const blocks = Renderer.visible(layout, data);
     const page = layout.page ?? {};
@@ -100,7 +104,10 @@ export class Renderer {
     const base = page.fontSize ?? 10;
     const ctx = {
       doc, data, base, path: '', images,
-      check: () => { if (this.now() > deadline) throw new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`, { block: ctx.path }); },
+      check: () => {
+        if (cancel?.aborted) throw cancel.reason;
+        if (this.now() > deadline) throw new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`, { block: ctx.path });
+      },
     };
     doc.font('sans').fontSize(base).fillColor('#111111');
     for (const { block, path } of blocks) {

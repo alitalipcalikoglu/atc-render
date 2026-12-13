@@ -98,13 +98,13 @@ export class RenderService {
    * (asynchronous jobs, so big PDFs do not pile up inline in SQLite); ignored without media.
    * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean }} input
    * @param {string} actor
-   * @param {{ storeAbove?: number }} [opts]
+   * @param {{ storeAbove?: number, signal?: AbortSignal }} [opts]  `signal`: a job cancel (the render and the upload stop; rejects with CANCELLED).
    */
   async render(input, actor, opts = {}) {
     const v = this.version(input.template, input.version);
     if (input.store && !this.media) throw new RenderError('MEDIA_DISABLED', 'store: true needs MEDIA_URL and MEDIA_API_KEY');
     const meta = { template: v.name, version: v.version, actor };
-    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { ...meta, title: input.filename ?? v.name });
+    const result = await this.#run(JSON.parse(v.layout), input.data ?? {}, { ...meta, title: input.filename ?? v.name }, opts.signal);
     const filename = RenderService.filename(input.filename ?? `${v.name}-v${v.version}`);
     const store = Boolean(input.store) || (this.media !== null && opts.storeAbove !== undefined && result.pdf.length > opts.storeAbove);
     if (!store) {
@@ -114,7 +114,7 @@ export class RenderService {
     // The log line for a stored render is written after the upload, so that a failed upload is
     // recorded as a failure (MEDIA_ERROR) and never as a stored success.
     try {
-      const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec);
+      const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec, opts.signal);
       this.#succeeded(meta, result, true);
       return { ...result, filename, version: v.version, stored };
     } catch (err) {
@@ -148,8 +148,9 @@ export class RenderService {
    * logged by the caller once it knows whether the PDF was stored.
    * @param {Layout} layout @param {unknown} data
    * @param {{ template: string|null, version: number|null, title: string, actor: string }} meta
+   * @param {AbortSignal} [signal]
    */
-  async #run(layout, data, meta) {
+  async #run(layout, data, meta, signal) {
     if (Buffer.byteLength(JSON.stringify(data)) > this.limits.maxDataBytes) {
       this.counters.failed++;
       this.log.record({ template: meta.template, version: meta.version, ok: false, errorCode: 'DATA_TOO_LARGE', ms: 0, actor: meta.actor }, this.now());
@@ -160,7 +161,7 @@ export class RenderService {
     this.active++;
     const started = performance.now();
     try {
-      const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title });
+      const { pdf, pages } = await this.renderer.render(layout, data, { title: meta.title }, { signal });
       return { pdf, pages, ms: Math.round(performance.now() - started) };
     } catch (err) {
       this.counters.failed++;

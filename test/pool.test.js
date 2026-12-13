@@ -77,3 +77,37 @@ test('pool: the deadline covers the wait for a thread; work that waited past REN
   assert.deepEqual([pool.stats.expired, pool.stats.runs], [1, 0], 'nothing was posted to a worker');
   await pool.close();
 });
+
+test('pool: a cancelled render leaves the queue, or its worker is terminated and replaced; the slot keeps serving', async () => {
+  const { config } = testSystem(media.url);
+  const pool = new RenderPool({ size: 1, limits: config.limits, workerUrl: new URL('./hang-worker.js', import.meta.url) }).start();
+  try {
+    const running = new AbortController();
+    const waiting = new AbortController();
+    const reason = new RenderError('CANCELLED', 'the render job was cancelled');
+    const hung = pool.run({ layout: { hang: true }, data: {}, meta: {}, images: new Map() }, running.signal);
+    const queued = pool.run({ layout: {}, data: {}, meta: {}, images: new Map() }, waiting.signal);
+    waiting.abort(reason);
+    await assert.rejects(queued, fails('CANCELLED'));
+    assert.equal(pool.stats.runs, 1, 'the waiting render never reached a worker');
+    const started = Date.now();
+    running.abort(reason);
+    await assert.rejects(hung, fails('CANCELLED'));
+    assert.ok(Date.now() - started < 1_000, 'cancelled at once, not at the deadline');
+    assert.deepEqual([pool.stats.cancelled, pool.stats.killed], [2, 0]);
+    const next = await pool.run({ layout: {}, data: {}, meta: {}, images: new Map() });
+    assert.equal(next.pages, 1, 'a fresh worker took the slot');
+    const pre = new AbortController();
+    pre.abort(reason);
+    await assert.rejects(pool.run({ layout: {}, data: {}, meta: {}, images: new Map() }, pre.signal), fails('CANCELLED'));
+  } finally {
+    await pool.close();
+  }
+});
+
+test('in-thread drawing stops at the next block when the render is cancelled', async () => {
+  const { renderer } = testSystem(media.url);
+  const c = new AbortController();
+  c.abort(new RenderError('CANCELLED', 'the render job was cancelled'));
+  await assert.rejects(renderer.render({ blocks: [{ type: 'text', text: 'a' }] }, {}, {}, { signal: c.signal }), fails('CANCELLED'));
+});

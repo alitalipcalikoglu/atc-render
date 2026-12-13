@@ -69,7 +69,7 @@ Stop, replace `DB_PATH`, start. Forward migrations apply automatically.
 ## Metrics
 `render_templates`, `render_renders_24h{outcome}`, `render_failures_24h{code}`,
 `render_avg_ms_24h`, `render_pages_24h`, `render_bytes_24h` (database);
-`render_in_flight`, `render_busy_total`, `render_process_uptime_seconds` (process-local).
+`render_in_flight`, `render_busy_total`, `render_worker_events_total{event="killed|crashed|cancelled"}`, `render_process_uptime_seconds` (process-local).
 
 ## Logging
 Fastify request logs with request id and trace context, `authorization` redacted. Render data is

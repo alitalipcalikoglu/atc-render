@@ -88,7 +88,7 @@ Only the submitting key sees its jobs; another key gets `404 JOB_NOT_FOUND`.
 curl -X POST "$RENDER/v1/renders/rnd_mv7q2b1k9c4e7a0d3f6b2e81/cancel" -H "Authorization: Bearer $KEY"
 ```
 
-Only a `queued` job is cancelled (`{ job }` with `status: "cancelled"`); a job already running finishes, and the call answers `409 INVALID_STATE`. Cancelled jobs stay in the list until retention removes them.
+A `queued` or `running` job is cancelled (`{ job }` with `status: "cancelled"`, role `write`). A running render stops at once: the worker thread drawing it is terminated and a fresh one takes its place, and an upload to media in progress is aborted (a file media already finished storing stays there). The render's late outcome never overwrites the cancel, and `/v1/stats` counts it under `errors.CANCELLED`. A finished job answers `409 INVALID_STATE`. Cancelled jobs stay in the list until retention removes them.
 
 ## Limits and retention
 

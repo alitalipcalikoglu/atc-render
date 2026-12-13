@@ -17,13 +17,13 @@ export class RenderPool {
     this.limits = limits;
     this.compress = compress;
     this.url = workerUrl;
-    /** @type {{ worker: Worker, job: { id: number, resolve: Function, reject: Function, timer: NodeJS.Timeout }|null }[]} */
+    /** @type {{ worker: Worker, job: { id: number, resolve: Function, reject: Function, timer: NodeJS.Timeout, signal?: AbortSignal, onAbort?: () => void }|null }[]} */
     this.slots = [];
-    /** @type {{ payload: any, resolve: Function, reject: Function }[]} */
+    /** @type {{ payload: any, resolve: Function, reject: Function, signal?: AbortSignal, onAbort?: () => void }[]} */
     this.queue = [];
     this.nextId = 1;
     this.closed = false;
-    this.stats = { runs: 0, killed: 0, crashed: 0, expired: 0 };
+    this.stats = { runs: 0, killed: 0, crashed: 0, expired: 0, cancelled: 0 };
   }
 
   /** Start the threads. */
@@ -47,17 +47,52 @@ export class RenderPool {
   }
 
   /**
-   * @param {{ layout: any, data: unknown, meta: { title?: string }, images: Map<string, Buffer>, deadline?: number }} payload  `deadline`: epoch ms the whole render must finish by (default now + RENDER_TIMEOUT_MS).
+   * @param {{ layout: any, data: unknown, meta: { title?: string, pdfa?: boolean }, images: Map<string, Buffer>, deadline?: number }} payload  `deadline`: epoch ms the whole render must finish by (default now + RENDER_TIMEOUT_MS).
+   * @param {AbortSignal} [signal]  Aborting it (a job cancel) drops a waiting render, or kills the worker drawing it and starts a fresh one; the promise rejects with the signal's reason.
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
-  run(payload) {
+  run(payload, signal) {
     if (this.closed) return Promise.reject(new RenderError('RENDER_FAILED', 'the render pool is closed'));
+    if (signal?.aborted) return Promise.reject(signal.reason);
     // One deadline for the whole render: time spent waiting for a free thread counts against it too.
     payload.deadline ??= Date.now() + this.limits.renderTimeoutMs;
     return new Promise((resolve, reject) => {
-      this.queue.push({ payload, resolve, reject });
+      /** @type {{ payload: any, resolve: Function, reject: Function, signal?: AbortSignal, onAbort?: () => void }} */
+      const entry = { payload, resolve, reject, signal };
+      if (signal) {
+        entry.onAbort = () => this.#abort(entry, /** @type {AbortSignal} */ (signal).reason);
+        signal.addEventListener('abort', entry.onAbort, { once: true });
+      }
+      this.queue.push(entry);
       this.#pump();
     });
+  }
+
+  /**
+   * A cancelled render: out of the queue if it waits, otherwise its worker is terminated (the only way to stop a
+   * synchronous draw) and replaced, so the slot serves the next render.
+   * @param {{ reject: Function }} entry @param {unknown} reason
+   */
+  #abort(entry, reason) {
+    const queued = this.queue.indexOf(/** @type {any} */ (entry));
+    if (queued >= 0) {
+      this.queue.splice(queued, 1);
+      this.stats.cancelled += 1;
+      entry.reject(reason);
+      return;
+    }
+    const slot = this.slots.find((s) => s.job?.reject === entry.reject);
+    if (!slot || !slot.job) return;
+    const job = slot.job;
+    clearTimeout(job.timer);
+    this.stats.cancelled += 1;
+    this.#replace(slot);
+    job.reject(reason);
+  }
+
+  /** @param {{ signal?: AbortSignal, onAbort?: () => void }} job */
+  static #release(job) {
+    if (job.signal && job.onAbort) job.signal.removeEventListener('abort', job.onAbort);
   }
 
   #pump() {
@@ -67,17 +102,19 @@ export class RenderPool {
       const left = next.payload.deadline - Date.now();
       if (left <= 0) {
         this.stats.expired += 1;
+        RenderPool.#release(next);
         next.reject(new RenderError('RENDER_TIMEOUT', `render waited for a free thread past RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`));
         continue;
       }
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.stats.killed += 1;
+        RenderPool.#release(next);
         this.#replace(slot);
         next.reject(new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`));
       }, left + RenderPool.GRACE_MS);
       timer.unref();
-      slot.job = { id, resolve: next.resolve, reject: next.reject, timer };
+      slot.job = { id, resolve: next.resolve, reject: next.reject, timer, signal: next.signal, onAbort: next.onAbort };
       this.stats.runs += 1;
       slot.worker.postMessage({ id, layout: next.payload.layout, data: next.payload.data, meta: next.payload.meta, images: [...next.payload.images].map(([p, b]) => [p, new Uint8Array(b)]) });
     }
@@ -88,6 +125,7 @@ export class RenderPool {
     const job = slot.job;
     if (!job || job.id !== msg.id) return;
     clearTimeout(job.timer);
+    RenderPool.#release(job);
     slot.job = null;
     if (msg.ok) job.resolve({ pdf: Buffer.from(msg.pdf), pages: msg.pages });
     else job.reject(new RenderError(msg.code, msg.message, msg.details));
@@ -100,6 +138,7 @@ export class RenderPool {
     this.#replace(slot);
     if (!job) return;
     clearTimeout(job.timer);
+    RenderPool.#release(job);
     this.stats.crashed += 1;
     job.reject(new RenderError('RENDER_FAILED', `render worker failed: ${err.message}`));
   }
@@ -116,7 +155,7 @@ export class RenderPool {
   /** Stop the threads; queued and running jobs fail. */
   async close() {
     this.closed = true;
-    for (const q of this.queue.splice(0)) q.reject(new RenderError('RENDER_FAILED', 'the render pool is closed'));
-    await Promise.all(this.slots.map((s) => { if (s.job) { clearTimeout(s.job.timer); s.job.reject(new RenderError('RENDER_FAILED', 'the render pool is closed')); s.job = null; } return s.worker.terminate(); }));
+    for (const q of this.queue.splice(0)) { RenderPool.#release(q); q.reject(new RenderError('RENDER_FAILED', 'the render pool is closed')); }
+    await Promise.all(this.slots.map((s) => { if (s.job) { clearTimeout(s.job.timer); RenderPool.#release(s.job); s.job.reject(new RenderError('RENDER_FAILED', 'the render pool is closed')); s.job = null; } return s.worker.terminate(); }));
   }
 }

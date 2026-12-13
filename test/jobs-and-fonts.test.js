@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { Config } from '../src/config.js';
 import { JobRunner } from '../src/domain/job-runner.js';
 import { FontCatalog } from '../src/pdf/font-catalog.js';
+import { RenderPool } from '../src/pdf/render-pool.js';
 import { Renderer } from '../src/pdf/renderer.js';
 import { JobStore } from '../src/store/job-store.js';
 import { READ_KEY, RW_KEY, bearer, buildApp, fakeMedia, testEnv } from './helpers.js';
@@ -124,6 +125,7 @@ test('async renders: queued, drawn in the background, owner-scoped, PDF download
   const cancelled = await app.inject({ method: 'POST', url: `/v1/renders/${queued.id}/cancel`, headers: bearer(RW_KEY) });
   const finishedCancel = await app.inject({ method: 'POST', url: `/v1/renders/${job.id}/cancel`, headers: bearer(RW_KEY) });
   assert.deepEqual([cancelled.statusCode, cancelled.json().job.status, finishedCancel.statusCode, finishedCancel.json().error.code], [200, 'cancelled', 409, 'INVALID_STATE'], 'a queued job cancels; a finished one refuses');
+  assert.equal((await app.inject({ method: 'POST', url: `/v1/renders/${queued.id}/cancel`, headers: bearer(RW_KEY) })).json().error.code, 'INVALID_STATE', 'a cancelled job cannot be cancelled again');
   assert.equal((await app.inject({ url: '/v1/renders?status=cancelled', headers: bearer(RW_KEY) })).json().items[0]?.id, queued.id);
   await app.close();
 });
@@ -212,5 +214,51 @@ test('async renders: a stored PDF gets a fresh signed URL on demand; a PDF over 
   const waiting = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'small' } })).json().job;
   const notReady = await app.inject({ url: `/v1/renders/${waiting.id}/url`, headers: bearer(RW_KEY) });
   assert.deepEqual([notReady.statusCode, notReady.json().error.code], [409, 'JOB_NOT_READY']);
+  await app.close();
+});
+
+test('async renders: a running job is cancelled at once; its worker is replaced and the late outcome never overwrites the cancel', async () => {
+  const { app, jobs, renderer, config, log } = await system();
+  const pool = new RenderPool({ size: 1, limits: config.limits, workerUrl: new URL('./hang-worker.js', import.meta.url) }).start();
+  renderer.pool = pool;
+  try {
+    await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(RW_KEY), payload: { name: 'stuck', layout: { blocks: [{ type: 'text', text: 'hang' }] } } });
+    await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(RW_KEY), payload: { name: 'quick', layout: { blocks: [{ type: 'text', text: 'ok' }] } } });
+    const stuck = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'stuck' } })).json().job;
+    for (let i = 0; i < 100 && pool.stats.runs === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal((await app.inject({ url: `/v1/renders/${stuck.id}`, headers: bearer(RW_KEY) })).json().job.status, 'running');
+    const res = await app.inject({ method: 'POST', url: `/v1/renders/${stuck.id}/cancel`, headers: bearer(RW_KEY) });
+    assert.deepEqual([res.statusCode, res.json().job.status, res.json().job.error], [200, 'cancelled', null]);
+    await settle(jobs);
+    assert.deepEqual([pool.stats.cancelled, jobs.running, jobs.controllers.size], [1, 0, 0], 'the worker was terminated, the runner is free');
+    assert.equal((await app.inject({ url: `/v1/renders/${stuck.id}`, headers: bearer(RW_KEY) })).json().job.status, 'cancelled', 'not overwritten as failed');
+    assert.deepEqual(log.summary(0).errors, { CANCELLED: 1 }, 'the render log records the cancel');
+    const { RenderApi } = await import('../src/http/render-api.js');
+    const withPool = await new RenderApi({ config, service: jobs.service, templates: jobs.service.templates, db: jobs.service.db, version: '0', pool, jobs }).build();
+    assert.match((await withPool.inject({ url: '/metrics', headers: bearer(RW_KEY) })).body, /render_worker_events_total\{event="cancelled"\} 1/);
+    await withPool.close();
+    const quick = (await app.inject({ method: 'POST', url: '/v1/renders', headers: bearer(RW_KEY), payload: { template: 'quick' } })).json().job;
+    await settle(jobs);
+    assert.equal((await app.inject({ url: `/v1/renders/${quick.id}`, headers: bearer(RW_KEY) })).json().job.status, 'succeeded', 'the replaced worker serves the next job');
+  } finally {
+    await jobs.stop();
+    await pool.close();
+    await app.close();
+  }
+});
+
+test('JobStore: a late success or failure never overwrites a cancelled job', async () => {
+  const { app, jobs } = await system();
+  await app.inject({ method: 'POST', url: '/v1/templates', headers: bearer(RW_KEY), payload: { name: 'r', layout } });
+  await jobs.stop();
+  const store = jobs.jobs;
+  const j = jobs.submit({ template: 'r' }, 'console', 'console');
+  store.claimNext(Date.now());
+  assert.equal(store.cancel(j.id, Date.now()), true, 'a running job can be cancelled');
+  store.succeed(j.id, { pages: 1, bytes: 1, pdf: Buffer.from('x'), fileId: null, url: null, urlExpiresAt: null }, Date.now());
+  store.fail(j.id, 'RENDER_FAILED', 'late', Date.now());
+  store.requeue(j.id);
+  assert.equal(store.get(j.id)?.status, 'cancelled');
+  assert.equal(store.cancel(j.id, Date.now()), false, 'a finished job is not cancelled again');
   await app.close();
 });

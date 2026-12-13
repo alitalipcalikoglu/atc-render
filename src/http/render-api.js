@@ -224,7 +224,7 @@ export class RenderApi {
         '# TYPE render_in_flight gauge',
         `render_in_flight ${st.active}`,
         '# HELP render_workers Worker threads that draw PDFs (0 = drawing in the main thread).', '# TYPE render_workers gauge', `render_workers ${this.pool?.size ?? 0}`,
-        '# HELP render_worker_events_total Worker kills (a render outlived its time) and crashes.', '# TYPE render_worker_events_total counter', `render_worker_events_total{event="killed"} ${this.pool?.stats.killed ?? 0}`, `render_worker_events_total{event="crashed"} ${this.pool?.stats.crashed ?? 0}`,
+        '# HELP render_worker_events_total Worker kills (a render outlived its time), crashes and cancelled renders (a job cancel; a running one terminates its worker).', '# TYPE render_worker_events_total counter', `render_worker_events_total{event="killed"} ${this.pool?.stats.killed ?? 0}`, `render_worker_events_total{event="crashed"} ${this.pool?.stats.crashed ?? 0}`, `render_worker_events_total{event="cancelled"} ${this.pool?.stats.cancelled ?? 0}`,
         '# HELP render_busy_total Requests refused because all render slots were busy (process-local).',
         '# TYPE render_busy_total counter',
         `render_busy_total ${c.busy}`,

@@ -28,7 +28,8 @@ export class MediaClient {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (err) {
-      if (signal?.aborted) throw new RenderError('RENDER_TIMEOUT', 'render timed out while talking to atc-media');
+      // A job cancel aborts with its own RenderError (CANCELLED); otherwise the render deadline ran out.
+      if (signal?.aborted) throw signal.reason instanceof RenderError ? signal.reason : new RenderError('RENDER_TIMEOUT', 'render timed out while talking to atc-media');
       throw new RenderError('MEDIA_ERROR', `atc-media unreachable: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -77,10 +78,10 @@ export class MediaClient {
 
   /**
    * Store a PDF as a private file and return a signed URL.
-   * @param {Buffer} pdf @param {string} name @param {number} ttl
+   * @param {Buffer} pdf @param {string} name @param {number} ttl @param {AbortSignal} [signal]  A job cancel.
    */
-  async store(pdf, name, ttl) {
-    const res = await this.#call('PUT', `/v1/files?visibility=private&name=${encodeURIComponent(name)}`, { body: /** @type {any} */ (pdf), headers: { 'content-type': 'application/pdf', 'content-length': String(pdf.length) } });
+  async store(pdf, name, ttl, signal) {
+    const res = await this.#call('PUT', `/v1/files?visibility=private&name=${encodeURIComponent(name)}`, { body: /** @type {any} */ (pdf), headers: { 'content-type': 'application/pdf', 'content-length': String(pdf.length) }, signal });
     if (!res.ok) throw new RenderError('MEDIA_ERROR', await MediaClient.#fail(res, 'upload'));
     const file = (await res.json()).file;
     const signed = await this.signed(String(file.id), ttl);

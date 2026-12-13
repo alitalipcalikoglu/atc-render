@@ -38,12 +38,13 @@ export class JobStore {
       list: db.prepare(`SELECT ${c} FROM jobs WHERE owner = ? AND (? IS NULL OR status = ?) AND id < ? ORDER BY id DESC LIMIT ?`),
       next: db.prepare(`SELECT ${c} FROM jobs WHERE status = 'queued' ORDER BY created_at, id LIMIT 1`),
       claim: db.prepare("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'"),
-      requeue: db.prepare("UPDATE jobs SET status = 'queued', started_at = NULL WHERE id = ?"),
+      requeue: db.prepare("UPDATE jobs SET status = 'queued', started_at = NULL WHERE id = ? AND status = 'running'"),
       recover: db.prepare("UPDATE jobs SET status = 'queued', started_at = NULL WHERE status = 'running'"),
-      succeed: db.prepare("UPDATE jobs SET status = 'succeeded', pages = ?, bytes = ?, pdf = ?, file_id = ?, url = ?, url_expires_at = ?, data = '{}', finished_at = ? WHERE id = ?"),
-      cancel: db.prepare("UPDATE jobs SET status = 'cancelled', data = '{}', finished_at = ? WHERE id = ? AND status = 'queued'"),
+      // A job cancelled while it ran keeps its cancelled state: the late outcome of the render is dropped.
+      succeed: db.prepare("UPDATE jobs SET status = 'succeeded', pages = ?, bytes = ?, pdf = ?, file_id = ?, url = ?, url_expires_at = ?, data = '{}', finished_at = ? WHERE id = ? AND status = 'running'"),
+      cancel: db.prepare("UPDATE jobs SET status = 'cancelled', data = '{}', finished_at = ? WHERE id = ? AND status IN ('queued', 'running')"),
       resign: db.prepare('UPDATE jobs SET url = ?, url_expires_at = ? WHERE id = ?'),
-      fail: db.prepare("UPDATE jobs SET status = 'failed', error_code = ?, error_message = ?, data = '{}', finished_at = ? WHERE id = ?"),
+      fail: db.prepare("UPDATE jobs SET status = 'failed', error_code = ?, error_message = ?, data = '{}', finished_at = ? WHERE id = ? AND status = 'running'"),
       pending: db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'running')"),
       counts: db.prepare('SELECT status, COUNT(*) AS n FROM jobs GROUP BY status'),
       purge: db.prepare('DELETE FROM jobs WHERE finished_at IS NOT NULL AND finished_at < ?'),
@@ -56,7 +57,7 @@ export class JobStore {
   get(id) { return /** @type {any} */ (this.stmt.get.get(id)); }
   /** @param {string} id @returns {Buffer|null} */
   pdf(id) { const r = /** @type {{ pdf: Uint8Array|null }|undefined} */ (this.stmt.pdf.get(id)); return r?.pdf ? Buffer.from(r.pdf) : null; }
-  /** Only a queued job can be cancelled; a running one finishes. @param {string} id @param {number} now @returns {boolean} */
+  /** A queued or running job becomes cancelled; false once it has finished. @param {string} id @param {number} now @returns {boolean} */
   cancel(id, now) { return Number(this.stmt.cancel.run(now, id).changes) === 1; }
 
   /** Newest first; ids sort by creation time, so `before` (an id) is the keyset cursor. @param {string} owner @param {{ status?: string, before?: string, limit: number }} q @returns {JobRow[]} */
