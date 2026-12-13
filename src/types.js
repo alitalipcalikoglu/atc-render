@@ -79,6 +79,7 @@
  * @property {{ size?: 'A4'|'Letter'|'A5', orientation?: 'portrait'|'landscape', margins?: { top?: number, right?: number, bottom?: number, left?: number }, fontSize?: number, font?: string }} [page]
  * @property {{ text: string, align?: 'left'|'center'|'right' }} [header]
  * @property {{ text: string, align?: 'left'|'center'|'right' }} [footer]
+ * @property {{ style?: 'decimal'|'roman'|'alpha', startAt?: number, format?: string, uppercase?: boolean }} [pageNumbers]
  * @property {Record<string, any>[]} blocks
  */
 

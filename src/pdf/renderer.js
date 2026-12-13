@@ -2,6 +2,7 @@ import PDFDocument from 'pdfkit';
 import { fileURLToPath } from 'node:url';
 import { RenderError } from '../domain/errors.js';
 import { TemplateText } from '../domain/template-text.js';
+import { PageNumbers } from './page-numbers.js';
 import { QrCode, QrTooLongError } from './qr-code.js';
 
 /** @typedef {import('../types.js').Layout} Layout */
@@ -220,8 +221,27 @@ export class Renderer {
         break;
       }
       case 'pageBreak': doc.addPage(); break;
+      case 'list': this.#list(ctx, b, width); break;
       default: throw new RenderError('RENDER_FAILED', `unknown block type ${b.type}`, { block: ctx.path });
     }
+  }
+
+  /**
+   * Static header and footer rows must span exactly the table's columns. Checked when a layout is saved
+   * or previewed (`INVALID_LAYOUT` naming the row) and again before drawing.
+   * @param {Layout} layout
+   * @param {'INVALID_LAYOUT'|'RENDER_FAILED'} [code]
+   */
+  static checkSpans(layout, code = 'INVALID_LAYOUT') {
+    layout.blocks.forEach((b, i) => {
+      if (b.type !== 'table') return;
+      for (const key of /** @type {const} */ (['headerRows', 'footerRows'])) {
+        (b[key] ?? []).forEach((/** @type {{ cells: { colspan?: number }[] }} */ row, /** @type {number} */ r) => {
+          const span = row.cells.reduce((a, c) => a + (c.colspan ?? 1), 0);
+          if (span !== b.columns.length) throw new RenderError(code, `the cells of this row span ${span} columns; the table has ${b.columns.length}`, { block: `blocks[${i}].${key}[${r}]` });
+        });
+      }
+    });
   }
 
   /** @param {any} ctx @param {Record<string, any>} b @param {number} width */
@@ -237,38 +257,109 @@ export class Renderer {
     const left = doc.page.margins.left;
     const bottom = () => doc.page.height - doc.page.margins.bottom;
     const usable = doc.page.height - doc.page.margins.top - doc.page.margins.bottom;
-    /** @param {string[]} cells @param {string} font */
-    const height = (cells, font) => {
-      doc.font(font).fontSize(fs);
-      return Math.max(...cells.map((t, i) => doc.heightOfString(t || ' ', { width: widths[i] - P * 2 }))) + P * 2;
+    /** @typedef {{ text: string, w: number, align: string, font: string }} Cell */
+    /** One cell per column. @param {string[]} texts @param {string} font @returns {Cell[]} */
+    const byColumn = (texts, font) => texts.map((text, i) => ({ text, w: widths[i], align: b.columns[i].align ?? 'left', font }));
+    /** Cells of a static row, each `colspan` columns wide. @param {{ cells: { text: string, colspan?: number, align?: string, bold?: boolean }[] }} row @param {boolean} bold @returns {Cell[]} */
+    const spanned = (row, bold) => {
+      let col = 0;
+      return row.cells.map((c) => {
+        const span = c.colspan ?? 1;
+        const w = widths.slice(col, col + span).reduce((/** @type {number} */ a, /** @type {number} */ x) => a + x, 0);
+        col += span;
+        return { text: TemplateText.fill(c.text, [data]), w, align: c.align ?? 'left', font: (c.bold ?? bold) ? 'sans-bold' : 'sans' };
+      });
     };
-    /** @param {string[]} cells @param {string} font @param {string|null} fill */
-    const draw = (cells, font, fill) => {
-      const h = height(cells, font);
+    /** @param {Cell[]} cells */
+    const height = (cells) => Math.max(...cells.map((c) => { doc.font(c.font).fontSize(fs); return doc.heightOfString(c.text || ' ', { width: c.w - P * 2 }); })) + P * 2;
+    /** @param {Cell[]} cells @param {string|null} fill */
+    const draw = (cells, fill) => {
+      const h = height(cells);
       const y = doc.y;
       if (fill) doc.save().rect(left, y, width, h).fill(fill).restore();
       let x = left;
-      doc.font(font).fontSize(fs).fillColor('#111111');
-      cells.forEach((t, i) => { doc.text(t, x + P, y + P, { width: widths[i] - P * 2, align: b.columns[i].align ?? 'left', lineBreak: true }); x += widths[i]; });
+      doc.fontSize(fs).fillColor('#111111');
+      for (const c of cells) { doc.font(c.font).text(c.text, x + P, y + P, { width: c.w - P * 2, align: c.align, lineBreak: true }); x += c.w; }
       doc.save().moveTo(left, y + h).lineTo(left + width, y + h).lineWidth(0.4).strokeColor('#dddddd').stroke().restore();
       doc.y = y + h;
     };
-    const headers = b.columns.map((/** @type {any} */ c) => TemplateText.fill(c.header, [data]));
-    const headH = height(headers, 'sans-bold');
-    const header = () => draw(headers, 'sans-bold', '#eeeeee');
+    Renderer.checkSpans({ blocks: [b] }, 'RENDER_FAILED');
+    const extraHead = (b.headerRows ?? []).map((/** @type {any} */ r) => spanned(r, true));
+    const headers = byColumn(b.columns.map((/** @type {any} */ c) => TemplateText.fill(c.header, [data])), 'sans-bold');
+    const headH = height(headers) + extraHead.reduce((/** @type {number} */ a, /** @type {Cell[]} */ r) => a + height(r), 0);
+    const header = () => { for (const r of extraHead) draw(r, '#eeeeee'); draw(headers, '#eeeeee'); };
     if (doc.y + headH * 2 > bottom()) doc.addPage();
     header();
-    if (!rows.length && b.empty) draw([TemplateText.fill(b.empty, [data]), ...headers.slice(1).map(() => '')], 'sans-italic', null);
+    if (!rows.length && b.empty) draw(byColumn([TemplateText.fill(b.empty, [data]), ...headers.slice(1).map(() => '')], 'sans-italic'), null);
     rows.forEach((row, n) => {
       if (n % 50 === 0) ctx.check();
-      const cells = b.columns.map((/** @type {any} */ c) => TemplateText.fill(c.value, [row, data]));
-      const h = height(cells, 'sans');
+      const cells = byColumn(b.columns.map((/** @type {any} */ c) => TemplateText.fill(c.value, [row, data])), 'sans');
+      const h = height(cells);
       if (h > usable - headH) throw new RenderError('RENDER_FAILED', `row ${n} is taller than a page`, { block: `${ctx.path}.rows[${n}]` });
       if (doc.y + h > bottom()) { doc.addPage(); header(); }
-      draw(cells, 'sans', b.zebra && n % 2 === 1 ? '#f6f6f6' : null);
+      draw(cells, b.zebra && n % 2 === 1 ? '#f6f6f6' : null);
     });
+    for (const r of (b.footerRows ?? []).map((/** @type {any} */ f) => spanned(f, false))) {
+      const h = height(r);
+      if (doc.y + h > bottom()) doc.addPage();
+      draw(r, null);
+    }
     doc.x = left;
     doc.font('sans').fontSize(base).moveDown(0.8);
+  }
+
+  /**
+   * Bulleted or numbered list, nested up to four levels. Markers per level: `•` `◦` `▪` `–`, or
+   * `1.` `a.` `i.` `1)` when ordered. Item text takes placeholders and inline markup.
+   * @param {any} ctx @param {Record<string, any>} b @param {number} width
+   */
+  #list(ctx, b, width) {
+    const { doc, data } = ctx;
+    const size = b.fontSize ?? ctx.base;
+    const indent = size * 1.4;
+    const color = b.color ?? '#111111';
+    /** @param {any[]} items @param {number} depth 0-based @param {boolean} ordered */
+    const walk = (items, depth, ordered) => {
+      let n = 0;
+      for (const raw of items) {
+        const item = typeof raw === 'string' ? { text: raw } : raw;
+        if (item.if && !TemplateText.test(item.if, data)) continue;
+        n += 1;
+        ctx.check();
+        const marker = ordered ? Renderer.#ordinal(n, depth) : Renderer.BULLETS[depth];
+        const x = doc.page.margins.left + depth * indent;
+        const runs = TemplateText.runs(item.text, [data]);
+        doc.font('sans').fontSize(size);
+        Renderer.#ensure(doc, doc.currentLineHeight(true));
+        const y = doc.y;
+        doc.fillColor(color).text(marker, x, y, { width: indent - 2, align: 'right', lineBreak: false });
+        const tx = x + indent + 2;
+        const tw = Math.max(width - (tx - doc.page.margins.left), size * 4);
+        if (!runs.length) doc.text(' ', tx, y, { width: tw });
+        runs.forEach((r, i) => {
+          doc.font(Renderer.#face(r)).fillColor(color);
+          if (i === 0) doc.text(r.text, tx, y, { width: tw, continued: runs.length > 1 });
+          else doc.text(r.text, { continued: i < runs.length - 1 });
+        });
+        doc.font('sans').moveDown(0.15);
+        if (item.items) walk(item.items, depth + 1, item.ordered ?? ordered);
+      }
+    };
+    walk(b.items, 0, Boolean(b.ordered));
+    doc.x = doc.page.margins.left;
+    doc.font('sans').fontSize(ctx.base).fillColor('#111111').moveDown(0.5);
+  }
+
+  static BULLETS = ['\u2022', '\u25E6', '\u25AA', '\u2013'];
+
+  /** Ordered-list marker of the n-th item at a depth: 1. a. i. 1) @param {number} n @param {number} depth */
+  static #ordinal(n, depth) {
+    switch (depth % 4) {
+      case 1: return `${PageNumbers.alpha(n)}.`;
+      case 2: return `${PageNumbers.roman(n)}.`;
+      case 3: return `${n})`;
+      default: return `${n}.`;
+    }
   }
 
   /** @param {{ bold?: boolean, italic?: boolean, mono?: boolean }} r */
@@ -292,16 +383,17 @@ export class Renderer {
   }
 
   /**
-   * Header and footer on every page, with `{{page}}` / `{{pages}}`. Drawn last (pages are
+   * Header and footer on every page, with `{{page}}` / `{{pages}}` / `{{pageNumber}}` in the `pageNumbers` style. Drawn last (pages are
    * buffered) into the margins, with the bottom margin lifted so pdfkit does not add a page.
    * @param {Doc} doc @param {Layout} layout @param {unknown} data @param {{ top: number, bottom: number }} m @param {number} base
    */
   static #bands(doc, layout, data, m, base) {
     if (!layout.header && !layout.footer) return;
     const range = doc.bufferedPageRange();
+    const numbers = new PageNumbers(layout.pageNumbers);
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
-      const vars = { page: i - range.start + 1, pages: range.count };
+      const vars = numbers.vars(i - range.start, range.count);
       const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
       const keep = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;

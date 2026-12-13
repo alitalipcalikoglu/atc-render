@@ -4,7 +4,7 @@ Scenario-driven walkthroughs of every feature. Requests to `/v1/*` need `Authori
 
 | Example | Shows |
 |---|---|
-| [Layouts and blocks](layouts.md) | Page setup, header/footer with page numbers, every block type, placeholders, markup, `if` |
+| [Layouts and blocks](layouts.md) | Page setup, header/footer with page-number styles (`decimal`/`roman`/`alpha`, `startAt`, format), every block type, nested lists, table rows with `colspan`, placeholders, markup, `if` |
 | [Invoice](invoice.md) | A Turkish invoice: company block, key/value details, line-item table, totals, QR payment link |
 | [Certificate](certificate.md) | Landscape A4, centred text, a logo from atc-media, conditional honours line |
 | [Report with a long table](report.md) | Table across many pages with repeated header and zebra rows, page numbers |
