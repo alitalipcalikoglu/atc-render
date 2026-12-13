@@ -98,5 +98,9 @@ export class Database extends CoreDatabase {
     CREATE INDEX jobs_status ON jobs (status, created_at);
     CREATE INDEX jobs_owner ON jobs (owner, created_at);
     `,
+    `
+    -- Sample data stored with a template version, used by POST /v1/templates/:name/preview when the call sends none.
+    ALTER TABLE template_versions ADD COLUMN sample_data TEXT;
+    `,
   ];
 }

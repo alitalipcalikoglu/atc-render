@@ -49,25 +49,35 @@ export class RenderService {
     return json;
   }
 
-  /** @param {{ name: string, description?: string, layout: Layout, note?: string }} input @param {string} actor */
+  /** Sample data as stored JSON, under the data cap; null when absent. @param {unknown} sample */
+  #sampleJson(sample) {
+    if (sample === undefined) return null;
+    const json = JSON.stringify(sample);
+    if (Buffer.byteLength(json) > this.limits.maxDataBytes) throw new RenderError('DATA_TOO_LARGE', `sampleData exceeds MAX_DATA_BYTES (${this.limits.maxDataBytes})`);
+    return json;
+  }
+
+  /** @param {{ name: string, description?: string, layout: Layout, note?: string, sampleData?: object }} input @param {string} actor */
   create(input, actor) {
     if (!RenderService.NAME.test(input.name)) throw new RenderError('INVALID_LAYOUT', 'template name must match [a-z][a-z0-9-]{0,63}');
     const json = this.#layoutJson(input.layout);
+    const sample = this.#sampleJson(input.sampleData);
     return this.db.transaction(() => {
       if (this.templates.get(input.name)) throw new RenderError('TEMPLATE_EXISTS', `template "${input.name}" already exists`);
       const now = this.now();
       this.templates.insert(input.name, input.description ?? '', actor, now);
-      this.templates.addVersion(input.name, json, input.note ?? '', actor, now, this.limits.maxVersions);
+      this.templates.addVersion(input.name, json, input.note ?? '', actor, now, this.limits.maxVersions, sample);
       return this.template(input.name);
     });
   }
 
-  /** @param {string} name @param {{ layout: Layout, note?: string }} input @param {string} actor */
+  /** @param {string} name @param {{ layout: Layout, note?: string, sampleData?: object }} input @param {string} actor */
   publish(name, input, actor) {
     const json = this.#layoutJson(input.layout);
+    const sample = this.#sampleJson(input.sampleData);
     return this.db.transaction(() => {
       this.template(name);
-      const version = this.templates.addVersion(name, json, input.note ?? '', actor, this.now(), this.limits.maxVersions);
+      const version = this.templates.addVersion(name, json, input.note ?? '', actor, this.now(), this.limits.maxVersions, sample);
       return /** @type {import('../types.js').VersionRow} */ (this.templates.version(name, version));
     });
   }
@@ -132,6 +142,20 @@ export class RenderService {
     const result = await this.#run(input.layout, input.data ?? {}, { ...meta, title: 'preview' });
     this.#succeeded(meta, result, false);
     return { ...result, filename: 'preview.pdf' };
+  }
+
+  /**
+   * Preview a stored template version with the given data or, without data, the version's `sampleData`.
+   * Nothing is stored (no job, no media file); the render log records it under the template.
+   * @param {string} name @param {{ version?: number, data?: unknown }} input @param {string} actor
+   */
+  async previewTemplate(name, input, actor) {
+    const v = this.version(name, input.version);
+    const data = input.data ?? (v.sample_data ? JSON.parse(v.sample_data) : {});
+    const meta = { template: v.name, version: v.version, actor };
+    const result = await this.#run(JSON.parse(v.layout), data, { ...meta, title: `${v.name} preview` });
+    this.#succeeded(meta, result, false);
+    return { ...result, filename: RenderService.filename(`${v.name}-v${v.version}-preview`), version: v.version, sampleData: input.data === undefined };
   }
 
   /**

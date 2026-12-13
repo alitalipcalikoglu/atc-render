@@ -42,7 +42,7 @@ After changing `src/domain/layout-schema.js`, run `node scripts/openapi-layout.m
 
 ## Model
 
-- **Template**: a name (`[a-z][a-z0-9-]{0,63}`), a description and versions 1, 2, 3 … Publishing adds a version; versions never change. Renders use the latest unless a `version` is given. Versions beyond `MAX_VERSIONS` are pruned, oldest first.
+- **Template**: a name (`[a-z][a-z0-9-]{0,63}`), a description and versions 1, 2, 3 … Publishing adds a version; versions never change. A version may carry `sampleData` (an object, at most `MAX_DATA_BYTES`), which the template preview renders when called without data. Renders use the latest unless a `version` is given. Versions beyond `MAX_VERSIONS` are pruned, oldest first.
 - **Layout**: `page` (A4/Letter/A5, portrait/landscape, margins, base font size), optional `header`/`footer` (`{{page}}`, `{{pages}}`, `{{pageNumber}}`; `pageNumbers` sets the style `decimal`/`roman`/`alpha`, `startAt` and a format such as `Page {n} of {total}`), and `blocks` (headings, text, key/value, tables with spanning header and footer rows, lists nested four levels, images, QR codes, dividers, spacers, page breaks). Validated against a closed JSON schema (`components.schemas.Layout` in [openapi.yaml](openapi.yaml)); a mismatch is `400 VALIDATION_FAILED` whose `details[].path` names the block.
 - **Data**: any JSON object. `{{path}}` reads own properties by dot path; inside table columns the row is searched first, then the data. Markup is parsed before placeholders are filled, so data never adds formatting.
 - **Jobs**: `POST /v1/renders` queues a render and answers `202` at once. The version is pinned at submit; data is dropped from the job when it finishes. Jobs live in SQLite (a restart re-queues running ones) and the PDF stays in the database until `RENDER_JOB_HOURS` after the job finished, unless `store: true` (or a PDF over `RENDER_INLINE_MAX_BYTES`) put it in atc-media; `GET /v1/renders/:id/url` signs a fresh download URL for such a job. When synchronous renders hold every slot, a job waits instead of failing.
@@ -60,7 +60,8 @@ All `/v1/*` routes and `/metrics` need `Authorization: Bearer <secret>`.
 | GET / POST | `/v1/templates` | read / write | List; create with version 1 |
 | GET / PATCH / DELETE | `/v1/templates/:name` | read / write / write | Template with its versions; description; delete with every version |
 | POST | `/v1/templates/:name/versions` | write | Publish the next immutable version |
-| GET | `/v1/templates/:name/versions/:version` | read | One version with its layout |
+| GET | `/v1/templates/:name/versions/:version` | read | One version with its layout and `sampleData` |
+| POST | `/v1/templates/:name/preview` | write | `{ version?, data? }` → PDF of a stored version with the given data or its stored `sampleData`; never stored; own rate limit `PREVIEW_RATE_LIMIT_MAX` |
 | POST | `/v1/render` | read | `{ template, version?, data, filename?, store? }` → `application/pdf` attachment, or `201 { fileId, url, expiresAt, pages, bytes, version }` with `store: true` |
 | POST | `/v1/render/preview` | write | `{ layout, data }` → PDF of an unsaved layout |
 | POST | `/v1/renders` | read | Same body as `/v1/render` → `202 { job }`: queued, drawn in the background, kept `RENDER_JOB_HOURS` |
@@ -105,6 +106,7 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `RENDER_INLINE_MAX_BYTES` | `8388608` | With media configured, a job PDF larger than this is stored in atc-media even without `store: true` (its `result` then carries `fileId`), so big PDFs never sit inline in SQLite. Without media every job PDF stays inline, bounded by `MAX_PDF_BYTES` |
 | `FONTS_DIR` | empty | Directory of extra TrueType/OpenType families (`<Family>.ttf` or `-Regular`, optional `-Bold`, `-Italic`, `-BoldItalic`); a layout picks one with `page.font`. Every file is opened at startup; a broken one fails startup |
 | `DB_PATH`, `DB_BACKUP_DIR`, `BODY_LIMIT`, `RATE_LIMIT_MAX` | `./data/render.db`, –, `4194304`, `600` | |
+| `PREVIEW_RATE_LIMIT_MAX` | `60` | Template previews (`POST /v1/templates/:name/preview`) per minute per key, on top of `RATE_LIMIT_MAX` |
 | `TRUST_PROXY`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `LOG_LEVEL` | | As in every service |
 | `AUDIT_URL`, `AUDIT_API_KEY` | empty | Forward audit events (both or neither) |
 | `AUDIT_DRAIN_MS` | `5000` | Shutdown budget for delivering the audit backlog (`30s` and the other duration forms are accepted). The force-exit budget is `RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `COMPLETION_TIMEOUT_MS` (only with completion events configured) + `AUDIT_DRAIN_MS` + 5 000 (35 000 ms by default, 40 000 ms with completion events); PM2 `kill_timeout` (45 000) must exceed it, see [docs/READINESS.md](docs/READINESS.md) |
@@ -156,7 +158,7 @@ With `COMPLETION_WEBHOOK_URL` + `COMPLETION_WEBHOOK_SECRET` and/or `WEBHOOK_OUT_
 
 ## Audit events
 
-With `AUDIT_URL` and `AUDIT_API_KEY` set, every completed write and render is forwarded as one event (`success`, or `denied` on 403) with the calling key as actor (or, for an `ACTOR_KEYS` key sending `X-Actor`, that admin as actor and the key in `meta.via`): `atc-render.template.create|update|delete`, `atc-render.version.create` (meta: version), `atc-render.document.render` (target: template; meta: version, store), `atc-render.document.preview`, `atc-render.job.create` (target: job; meta: template, version, store), `atc-render.job.cancel` (target: job). Render data never appears in events. Details: [examples/audit-events.md](examples/audit-events.md).
+With `AUDIT_URL` and `AUDIT_API_KEY` set, every completed write and render is forwarded as one event (`success`, or `denied` on 403) with the calling key as actor (or, for an `ACTOR_KEYS` key sending `X-Actor`, that admin as actor and the key in `meta.via`): `atc-render.template.create|update|delete`, `atc-render.version.create` (meta: version), `atc-render.document.render` (target: template; meta: version, store), `atc-render.document.preview`, `atc-render.template.preview` (target: template; meta: version, sampleData), `atc-render.job.create` (target: job; meta: template, version, store), `atc-render.job.cancel` (target: job). Render data never appears in events. Details: [examples/audit-events.md](examples/audit-events.md).
 
 ## Scaling model
 

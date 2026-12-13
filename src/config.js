@@ -25,6 +25,7 @@ export class Config {
     this.apiKeys = v.apiKeys;
     this.actorKeys = v.actorKeys;
     this.rateLimitMax = v.rateLimitMax;
+    this.previewRateLimitMax = v.previewRateLimitMax;
     this.media = v.media;
     this.completionWebhook = v.completionWebhook;
     this.webhookOut = v.webhookOut;
@@ -89,6 +90,7 @@ export class Config {
       apiKeys,
       actorKeys: Config.#actorKeys(r, apiKeys),
       rateLimitMax: r.integer('RATE_LIMIT_MAX', 600, { min: 1 }),
+      previewRateLimitMax: r.integer('PREVIEW_RATE_LIMIT_MAX', 60, { min: 1 }),
       media: mediaUrl ? { url: mediaUrl, apiKey: mediaKey } : null,
       completionWebhook: Config.#completionWebhook(r),
       webhookOut: webhookOutUrl ? { url: webhookOutUrl, apiKey: webhookOutKey } : null,

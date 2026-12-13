@@ -8,9 +8,11 @@ export class Schemas {
   static description = { type: 'string', maxLength: 500 };
   static data = { type: 'object' };
 
-  static create = { type: 'object', additionalProperties: false, required: ['name', 'layout'], properties: { name: Schemas.name, description: Schemas.description, layout: LayoutSchema.layout, note: Schemas.note } };
+  static sampleData = { type: 'object', description: 'Example data kept with the version; POST /v1/templates/:name/preview renders it when the call sends no data.' };
+  static create = { type: 'object', additionalProperties: false, required: ['name', 'layout'], properties: { name: Schemas.name, description: Schemas.description, layout: LayoutSchema.layout, note: Schemas.note, sampleData: Schemas.sampleData } };
   static patch = { type: 'object', additionalProperties: false, required: ['description'], properties: { description: Schemas.description } };
-  static version = { type: 'object', additionalProperties: false, required: ['layout'], properties: { layout: LayoutSchema.layout, note: Schemas.note } };
+  static version = { type: 'object', additionalProperties: false, required: ['layout'], properties: { layout: LayoutSchema.layout, note: Schemas.note, sampleData: Schemas.sampleData } };
+  static templatePreview = { type: 'object', additionalProperties: false, properties: { version: { type: 'integer', minimum: 1 }, data: Schemas.data } };
   static render = {
     type: 'object', additionalProperties: false, required: ['template'],
     properties: { template: Schemas.name, version: { type: 'integer', minimum: 1 }, data: Schemas.data, filename: { type: 'string', minLength: 1, maxLength: 120 }, store: { type: 'boolean' } },

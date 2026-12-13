@@ -18,8 +18,8 @@ export class TemplateStore {
       describe: db.prepare('UPDATE templates SET description = ?, updated_at = ? WHERE name = ?'),
       bump: db.prepare('UPDATE templates SET latest_version = ?, updated_at = ? WHERE name = ?'),
       delete: db.prepare('DELETE FROM templates WHERE name = ?'),
-      insertVersion: db.prepare('INSERT INTO template_versions (name, version, layout, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
-      version: db.prepare(`SELECT ${V}, layout FROM template_versions WHERE name = ? AND version = ?`),
+      insertVersion: db.prepare('INSERT INTO template_versions (name, version, layout, note, created_by, created_at, sample_data) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      version: db.prepare(`SELECT ${V}, layout, sample_data FROM template_versions WHERE name = ? AND version = ?`),
       versions: db.prepare(`SELECT ${V} FROM template_versions WHERE name = ? ORDER BY version DESC`),
       // A version a queued or running job is pinned to survives the prune; it goes with the next publish after the job is done.
       prune: db.prepare("DELETE FROM template_versions WHERE name = ? AND version <= ? AND version NOT IN (SELECT version FROM jobs WHERE template = ? AND status IN ('queued', 'running'))"),
@@ -55,11 +55,12 @@ export class TemplateStore {
   /**
    * Append the next version and prune old ones beyond `keep`.
    * @param {string} name @param {string} layout JSON @param {string} note @param {string} actor @param {number} now @param {number} keep
+   * @param {string|null} [sampleData] JSON object used by template previews without data.
    */
-  addVersion(name, layout, note, actor, now, keep) {
+  addVersion(name, layout, note, actor, now, keep, sampleData = null) {
     const t = /** @type {TemplateRow} */ (this.get(name));
     const version = t.latest_version + 1;
-    this.stmt.insertVersion.run(name, version, layout, note, actor, now);
+    this.stmt.insertVersion.run(name, version, layout, note, actor, now, sampleData);
     this.stmt.bump.run(version, now, name);
     this.stmt.prune.run(name, version - keep, name);
     return version;

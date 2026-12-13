@@ -8,7 +8,7 @@ Scenario-driven walkthroughs of every feature. Requests to `/v1/*` need `Authori
 | [Invoice](invoice.md) | A Turkish invoice: company block, key/value details, line-item table, totals, QR payment link |
 | [Certificate](certificate.md) | Landscape A4, centred text, a logo from atc-media, conditional honours line |
 | [Report with a long table](report.md) | Table across many pages with repeated header and zebra rows, page numbers |
-| [Templates and versions](templates.md) | Creating, publishing immutable versions, rendering an older version, deleting |
+| [Templates and versions](templates.md) | Creating, publishing immutable versions, rendering an older version, deleting, previewing a version with its stored `sampleData` |
 | [Rendering and storing](rendering.md) | Direct PDF download, `store: true` into media with a signed URL, previews of unsaved layouts |
 | [Asynchronous renders](async-renders.md) | Queue a large document, poll, download or store in media, re-sign a stored URL, automatic media storage of big PDFs, queue limits, retention |
 | [Completion events](completion-events.md) | `render.completed` / `failed` / `cancelled` to a signed webhook or atc-webhook-out, signature check, delivery rules |

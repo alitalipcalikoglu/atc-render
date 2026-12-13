@@ -23,8 +23,9 @@ files. Fonts (DejaVu) are vendored in `fonts/`.
 ## Persistence
 SQLite at `DB_PATH` (`./data/render.db`; Docker `/data/render.db`): `templates`,
 `template_versions` (immutable rows, pruned beyond `MAX_VERSIONS`), `renders` (one row per render
-attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 3 so far (v1 the
-template and render tables, v2 the `jobs` table, v3 the `jobs` rebuild for the cancelled state), by
+attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 4 so far (v1 the
+template and render tables, v2 the `jobs` table, v3 the `jobs` rebuild for the cancelled state, v4
+`template_versions.sample_data`), by
 `user_version`, snapshot before upgrading an existing file, no down migrations.
 
 ## Health endpoint
@@ -48,7 +49,7 @@ unhandled rejection runs the same steps and exits 1.
 `MAX_PAGES` 50, `MAX_DATA_BYTES` 256 KiB, `MAX_LAYOUT_BYTES` 128 KiB, `MAX_TABLE_ROWS` 5 000,
 `MAX_IMAGES` 20, `MAX_IMAGE_BYTES` 2 MiB, `MAX_TOTAL_IMAGE_BYTES` 10 MiB, `MAX_PDF_BYTES` 20 MiB,
 `BODY_LIMIT` 4 MiB, `RENDER_CONCURRENCY` 4 (more answer `429 BUSY`, no queue),
-`RATE_LIMIT_MAX` 600/min per key, PM2 `max_memory_restart` 300 MB. A render holds its PDF in
+`RATE_LIMIT_MAX` 600/min per key, `PREVIEW_RATE_LIMIT_MAX` 60/min per key for template previews, PM2 `max_memory_restart` 300 MB. A render holds its PDF in
 memory (≤ `MAX_PDF_BYTES`) and its images (≤ `MAX_TOTAL_IMAGE_BYTES`).
 
 ## Timeouts

@@ -155,6 +155,18 @@ export class RenderApi {
       return reply.code(201).send({ fileId: r.stored.fileId, url: r.stored.url, expiresAt: r.stored.expiresAt, pages: r.pages, bytes: r.pdf.length, version: r.version });
     });
 
+    api.post('/templates/:name/preview', {
+      config: {
+        rateLimit: { max: this.config.previewRateLimitMax, timeWindow: '1 minute' },
+        audit: AuditClient.route('atc-render.template.preview', target, (r) => ({ version: /** @type {any} */ (r.body)?.version ?? 'latest', sampleData: /** @type {any} */ (r.body)?.data === undefined })),
+      },
+      ...write, schema: { params: Schemas.nameParams, body: Schemas.templatePreview },
+    }, async (request, reply) => {
+      const r = await s.previewTemplate(name(request), /** @type {any} */ (request.body) ?? {}, who.of(request));
+      reply.header('x-render-version', String(r.version)).header('x-render-sample-data', String(r.sampleData));
+      return RenderApi.#pdf(reply, r);
+    });
+
     api.post('/render/preview', { config: { audit: AuditClient.route('atc-render.document.preview', () => ({ type: 'layout', id: 'preview' })) }, ...write, schema: { body: Schemas.preview } }, async (request, reply) => RenderApi.#pdf(reply, await s.preview(/** @type {any} */ (request.body), who.of(request))));
 
     api.get('/fonts', read, async () => ({ default: 'dejavu', items: Object.keys(s.renderer.fonts).sort(), nextCursor: null }));

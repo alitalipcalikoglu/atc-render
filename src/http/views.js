@@ -27,6 +27,9 @@ export class Views {
 
   /** @param {Omit<import('../types.js').VersionRow, 'layout'> & { layout?: string }} v */
   static version(v) {
-    return { version: Number(v.version), note: v.note, createdBy: v.created_by, createdAt: Views.iso(v.created_at), ...(v.layout !== undefined ? { layout: JSON.parse(v.layout) } : {}) };
+    return {
+      version: Number(v.version), note: v.note, createdBy: v.created_by, createdAt: Views.iso(v.created_at),
+      ...(v.layout !== undefined ? { layout: JSON.parse(v.layout), sampleData: v.sample_data ? JSON.parse(v.sample_data) : null } : {}),
+    };
   }
 }

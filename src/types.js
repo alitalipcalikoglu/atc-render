@@ -45,6 +45,7 @@
  * @property {ApiKey[]} apiKeys
  * @property {string[]} actorKeys   Key ids whose `X-Actor` header names the acting person.
  * @property {number} rateLimitMax
+ * @property {number} previewRateLimitMax  Template previews per minute per key (on top of RATE_LIMIT_MAX).
  * @property {Upstream|null} media   Image blocks by file id and stored renders; null = both off.
  * @property {import('./net/completion-events.js').CompletionWebhook|null} completionWebhook  Signed POST of job completion events; null = off.
  * @property {Upstream|null} webhookOut  atc-webhook-out to publish job completion events through; null = off.
@@ -68,6 +69,7 @@
  * @property {string} name
  * @property {number} version
  * @property {string} layout   JSON.
+ * @property {string|null} [sample_data]  JSON object for template previews; null = none.
  * @property {string} note
  * @property {string} created_by
  * @property {number} created_at

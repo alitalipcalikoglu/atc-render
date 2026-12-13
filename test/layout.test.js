@@ -21,12 +21,12 @@ test('PageNumbers: decimal, roman and alpha labels, capitals, startAt, the forma
 
 test('page numbers: the footer prints {{page}}, {{pages}} and {{pageNumber}} in the pageNumbers style', async () => {
   const { renderer } = testSystem(media.url);
-  const layout = {
+  const layout = /** @type {any} */ ({
     pageNumbers: { style: 'roman', startAt: 2, format: 'Sayfa {n} / {total}' },
     header: { text: '{{page}}-{{pages}}' },
     footer: { text: '{{pageNumber}}' },
     blocks: [{ type: 'text', text: 'bir' }, { type: 'pageBreak' }, { type: 'text', text: 'iki' }, { type: 'pageBreak' }, { type: 'text', text: 'üç' }],
-  };
+  });
   const pages = PdfText.pages((await renderer.render(layout, {})).pdf);
   assert.equal(pages.length, 3);
   assert.match(pages[0], /ii-iv/);
