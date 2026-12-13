@@ -18,6 +18,7 @@ export class Config {
     this.trustProxy = v.trustProxy;
     this.tls = v.tls;
     this.audit = v.audit;
+    this.auditDrainMs = v.auditDrainMs;
     this.bodyLimit = v.bodyLimit;
     this.dbPath = v.dbPath;
     this.dbBackupDir = v.dbBackupDir;
@@ -30,6 +31,16 @@ export class Config {
     this.fontsDir = v.fontsDir;
     Object.freeze(this);
   }
+
+  /** Room for the close calls (server, job runner, worker pool, database) after the drains. */
+  static SHUTDOWN_MARGIN_MS = 5_000;
+
+  /**
+   * Force-exit budget of a graceful shutdown: an in-flight render (`RENDER_TIMEOUT_MS`) followed by its
+   * upload to media (`MEDIA_TIMEOUT_MS`, the one outbound call), the audit drain budget and a margin
+   * for the close calls. PM2's `kill_timeout` in `ecosystem.config.cjs` must exceed it.
+   */
+  get forceExitMs() { return this.limits.renderTimeoutMs + this.limits.mediaTimeoutMs + this.auditDrainMs + Config.SHUTDOWN_MARGIN_MS; }
 
   /**
    * @param {NodeJS.ProcessEnv} [env]
@@ -58,6 +69,7 @@ export class Config {
       trustProxy: r.boolean('TRUST_PROXY', false),
       tls: certPath ? { certPath, keyPath } : null,
       audit: parseAudit(r),
+      auditDrainMs: r.duration('AUDIT_DRAIN_MS', 5_000, { min: 0, max: 60_000 }),
       bodyLimit: r.integer('BODY_LIMIT', 4_194_304, { min: 16_384 }),
       dbPath: r.optional('DB_PATH') || './data/render.db',
       dbBackupDir: r.optional('DB_BACKUP_DIR') || undefined,

@@ -74,13 +74,15 @@ export class Application {
     this.timer = setInterval(purge, Application.PURGE_INTERVAL_MS);
     this.timer.unref();
     const { shutdown } = Lifecycle.install({
-      forceExitMs: 30_000,
+      // Order and budget: core README "Shutdown order"; forceExitMs is derived in Config, kill_timeout in ecosystem.config.cjs exceeds it.
+      forceExitMs: config.forceExitMs,
       log: app.log,
       steps: [
         () => { if (this.timer) clearInterval(this.timer); },
         () => this.app?.close(),
         () => this.jobs.stop(),
         () => this.pool?.close(),
+        async () => { const left = await this.audit.drain({ timeoutMs: config.auditDrainMs }); if (left.pending) app.log.warn(left, 'audit backlog not delivered within AUDIT_DRAIN_MS; the remaining events are lost'); },
         () => this.audit.close(),
         () => this.db.close(),
       ],

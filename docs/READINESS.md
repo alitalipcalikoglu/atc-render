@@ -31,7 +31,11 @@ error: 'a dependency is not ready' }` and logs the cause (never returned: the ro
 
 ## Graceful shutdown
 `SIGTERM`/`SIGINT`: stop the retention timer → HTTP drains (in-flight renders finish, bounded by
-`RENDER_TIMEOUT_MS` 15 s) → audit flush → database closes. Force exit at 30 s; PM2 `kill_timeout` 35 s.
+`RENDER_TIMEOUT_MS` 15 s, and their media upload by `MEDIA_TIMEOUT_MS` 10 s) → the job runner and the
+worker pool stop → `audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the buffered audit events with backoff until the buffer is empty or the budget is spent) → `audit.close()` (one last request per pending batch, no backoff; what still fails is lost and logged once) → database closes. The force-exit budget is derived, not fixed: `Config.forceExitMs` =
+`RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `AUDIT_DRAIN_MS` (5 000) + 5 000 margin = 35 000 ms by default;
+PM2 `kill_timeout` is 40 s and must stay above it (`test/shutdown.test.js` checks the default). An
+unhandled rejection runs the same steps and exits 1.
 
 ## Resource limits
 `MAX_PAGES` 50, `MAX_DATA_BYTES` 256 KiB, `MAX_LAYOUT_BYTES` 128 KiB, `MAX_TABLE_ROWS` 5 000,
