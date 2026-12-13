@@ -173,7 +173,8 @@ test('API: pdfa on renders, previews and jobs; the job view reports it', async (
     assert.match(res.rawPayload.toString('latin1'), /\/OutputIntents/, url);
   }
   assert.equal((await app.inject({ method: 'POST', url: '/v1/render', headers: h, payload: { template: 'a', pdfa: 'yes' } })).statusCode, 400);
-  assert.ok((await app.inject({ url: '/v1/info' })).json().capabilities.includes('pdfa-2b'));
+  const caps = (await app.inject({ url: '/v1/info' })).json().capabilities;
+  for (const c of ['pdfa-2b', 'lists', 'page-number-styles', 'rtl-bidi', 'cjk-line-breaking', 'font-fallback']) assert.ok(caps.includes(c), c);
   const { JobRunner } = await import('../src/domain/job-runner.js');
   const { JobStore } = await import('../src/store/job-store.js');
   const jobs = new JobRunner({ jobs: new JobStore(service.db), service, log: { error() {} }, options: { jobConcurrency: 1, queueMax: 10, jobRetentionMs: 60_000, maxDataBytes: 10_000 } });

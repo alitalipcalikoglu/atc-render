@@ -10,6 +10,7 @@ Scenario-driven walkthroughs of every feature. Requests to `/v1/*` need `Authori
 | [Report with a long table](report.md) | Table across many pages with repeated header and zebra rows, page numbers |
 | [Templates and versions](templates.md) | Creating, publishing immutable versions, rendering an older version, deleting, previewing a version with its stored `sampleData` |
 | [Rendering and storing](rendering.md) | Direct PDF download, `store: true` into media with a signed URL, previews of unsaved layouts |
+| [Right-to-left and CJK](rtl-cjk.md) | `page.direction`, block `direction`, bidi, Arabic shaping, CJK line breaking, `fonts.fallback`; Thai not supported |
 | [PDF/A-2b](pdfa.md) | `pdfa: true`: archival output with XMP, sRGB output intent (profile generated in-repo), embedded fonts; limits |
 | [Asynchronous renders](async-renders.md) | Queue a large document, poll, download or store in media, re-sign a stored URL, automatic media storage of big PDFs, queue limits, retention |
 | [Completion events](completion-events.md) | `render.completed` / `failed` / `cancelled` to a signed webhook or atc-webhook-out, signature check, delivery rules |

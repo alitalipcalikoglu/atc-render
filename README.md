@@ -147,10 +147,22 @@ test/                         node:test suites, with a PDF text extractor for co
 
 ## Out of scope by design
 
-- HTML/CSS input, font upload through the API (fonts are installed by the operator in `FONTS_DIR`), right-to-left shaping (Arabic, Hebrew letters render but are not reordered or joined). CJK works with a CJK font in `FONTS_DIR`; line breaking stays the Latin word-break rule.
+- HTML/CSS input, font upload through the API (fonts are installed by the operator in `FONTS_DIR`).
+- Thai, Lao, Khmer and Burmese line breaking (they need a dictionary to find word boundaries; text in these scripts breaks at spaces only), Indic shaping beyond what the font engine does, vertical CJK text, explicit bidi embedding and isolate controls (LRE, RLE, LRO, RLO, PDF, LRI, RLI, FSI, PDI are dropped; LRM, RLM and ALM work).
 - Arithmetic, number or date formatting inside layouts (send formatted values).
 - Fillable forms, digital signatures, encryption; PDF/A levels other than 2b (no 1a/1b, 2a/2u tagging, 3).
 - Guaranteed delivery of completion events: they are best effort within `COMPLETION_TIMEOUT_MS` (use atc-webhook-out for subscriber retries); polling `GET /v1/renders/:id` stays the source of truth. Synchronous requests over `RENDER_CONCURRENCY` are still refused with 429; queued jobs wait for a slot instead.
+
+## Right-to-left and CJK text
+
+- **Direction**: `page.direction: "rtl"` makes the whole document right-to-left; `direction` on a `heading`, `text`, `keyValue`, `table` or `list` block overrides it for that block. Right-to-left text is right-aligned by default (`align: "left"` still works; `justify` is treated as the start edge), tables draw column 1 on the right, keyValue puts the label column on the right, list markers and indents sit on the right, and the header defaults to the right edge.
+- **Bidi**: every paragraph goes through the Unicode bidirectional algorithm (UAX #9: weak and neutral rules, bracket pairs, mirrored brackets), so Hebrew and Arabic read right to left while numbers and embedded Latin words keep their order, in right-to-left and left-to-right paragraphs alike. Bidi classes come from Unicode properties plus tables for digits and separators; explicit embedding and isolate controls are dropped, not honoured.
+- **Arabic shaping**: a font with OpenType Arabic features (DejaVu has them) shapes the text itself (joining forms, lam-alef). For a FONTS_DIR family without them the service substitutes the Unicode presentation forms (isolated, initial, medial, final, lam-alef ligatures) itself.
+- **CJK**: Chinese, Japanese and Korean text breaks between any two characters, except before closing punctuation (`。`, `、`, `」`, small kana, ...) and after opening brackets (`「`, `（`, ...); Latin words in the same paragraph still break at spaces.
+- **Fallback font**: `fonts: { fallback: "<family>" }` at the top of the layout names a family (`dejavu` or a FONTS_DIR id) that draws every character the main family lacks, typically a CJK font behind a Latin one. An unknown family is `400 UNKNOWN_FONT` on save and preview. DejaVu has no CJK glyphs: install a CJK family (for example Noto Sans CJK as `.otf`/`.ttf`) in `FONTS_DIR`.
+- Text without right-to-left or CJK characters, in a left-to-right block and without a fallback family, keeps the previous layout byte for byte.
+
+Details and a full example: [examples/rtl-cjk.md](examples/rtl-cjk.md).
 
 ## PDF/A-2b
 

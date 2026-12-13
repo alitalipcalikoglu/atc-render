@@ -78,7 +78,8 @@
 /**
  * A validated layout. Blocks are described by the JSON schema in `domain/layout-schema.js`.
  * @typedef {object} Layout
- * @property {{ size?: 'A4'|'Letter'|'A5', orientation?: 'portrait'|'landscape', margins?: { top?: number, right?: number, bottom?: number, left?: number }, fontSize?: number, font?: string }} [page]
+ * @property {{ size?: 'A4'|'Letter'|'A5', orientation?: 'portrait'|'landscape', margins?: { top?: number, right?: number, bottom?: number, left?: number }, fontSize?: number, font?: string, direction?: 'ltr'|'rtl' }} [page]
+ * @property {{ fallback?: string }} [fonts]
  * @property {{ text: string, align?: 'left'|'center'|'right' }} [header]
  * @property {{ text: string, align?: 'left'|'center'|'right' }} [footer]
  * @property {{ style?: 'decimal'|'roman'|'alpha', startAt?: number, format?: string, uppercase?: boolean }} [pageNumbers]

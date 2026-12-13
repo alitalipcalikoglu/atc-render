@@ -40,20 +40,24 @@ export class LayoutSchema {
     return { type: 'array', minItems: 1, maxItems: 200, items: { oneOf: [LayoutSchema.text, { type: 'object', additionalProperties: false, required: ['text'], properties: props }] } };
   }
 
+  static fontId = { type: 'string', pattern: '^[a-z0-9][a-z0-9_]{0,47}$', description: 'A FONTS_DIR family id (GET /v1/fonts); default DejaVu Sans.' };
+
   static direction = { type: 'string', enum: ['ltr', 'rtl'], description: 'Base text direction; default the page direction (ltr).' };
 
   static blocks = [
-    LayoutSchema.block('heading', ['text'], { level: { type: 'integer', enum: [1, 2, 3] }, text: LayoutSchema.text, align: LayoutSchema.align, color: LayoutSchema.color }),
+    LayoutSchema.block('heading', ['text'], { level: { type: 'integer', enum: [1, 2, 3] }, text: LayoutSchema.text, align: LayoutSchema.align, color: LayoutSchema.color, direction: LayoutSchema.direction }),
     LayoutSchema.block('text', [], {
       text: LayoutSchema.text,
       runs: { type: 'array', minItems: 1, maxItems: 200, items: LayoutSchema.run },
       align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] },
       fontSize: { type: 'number', minimum: 6, maximum: 36 },
       color: LayoutSchema.color,
+      direction: LayoutSchema.direction,
     }),
     LayoutSchema.block('keyValue', ['items'], {
       items: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['label', 'value'], properties: { label: LayoutSchema.text, value: LayoutSchema.text, if: LayoutSchema.cond } } },
       labelWidth: { type: 'number', minimum: 0.1, maximum: 0.7 },
+      direction: LayoutSchema.direction,
     }),
     LayoutSchema.block('table', ['rows', 'columns'], {
       rows: { type: 'string', pattern: '^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z0-9_$]+){0,15}$', description: 'Data path of an array; each element is one row.' },
@@ -66,6 +70,7 @@ export class LayoutSchema {
       empty: LayoutSchema.text,
       headerRows: { ...LayoutSchema.extraRows, description: 'Static rows above the column headers, repeated on every page; cells span columns with colspan (the spans of a row add up to the column count).' },
       footerRows: { ...LayoutSchema.extraRows, description: 'Static rows after the data rows (totals); cells span columns with colspan.' },
+      direction: LayoutSchema.direction,
     }),
     LayoutSchema.block('image', [], {
       fileId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' },
@@ -83,6 +88,7 @@ export class LayoutSchema {
       items: LayoutSchema.listItems(1),
       fontSize: { type: 'number', minimum: 6, maximum: 36 },
       color: LayoutSchema.color,
+      direction: LayoutSchema.direction,
     }),
   ];
 
@@ -105,8 +111,13 @@ export class LayoutSchema {
           orientation: { type: 'string', enum: ['portrait', 'landscape'] },
           margins: { type: 'object', additionalProperties: false, properties: { top: LayoutSchema.margin, right: LayoutSchema.margin, bottom: LayoutSchema.margin, left: LayoutSchema.margin } },
           fontSize: { type: 'number', minimum: 6, maximum: 18 },
-          font: { type: 'string', pattern: '^[a-z0-9][a-z0-9_]{0,47}$', description: 'A FONTS_DIR family id (GET /v1/fonts); default DejaVu Sans.' },
+          font: LayoutSchema.fontId,
+          direction: { ...LayoutSchema.direction, description: 'Base text direction of the document (blocks may override it); rtl right-aligns text, puts table column 1 and list markers on the right and applies the Unicode bidi algorithm.' },
         },
+      },
+      fonts: {
+        type: 'object', additionalProperties: false,
+        properties: { fallback: { ...LayoutSchema.fontId, description: 'Family that draws characters the main font lacks (a CJK family, for example): `dejavu` or a FONTS_DIR id.' } },
       },
       header: LayoutSchema.band,
       footer: LayoutSchema.band,

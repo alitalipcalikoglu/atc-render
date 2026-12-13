@@ -77,7 +77,7 @@ export class RenderApi {
     registerInfo(app, {
       service: 'atc-render',
       version: this.version,
-      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', 'pdfa-2b', 'lists', 'page-number-styles', ...(this.jobs ? ['async-jobs'] : []), ...(this.events?.enabled ? ['completion-events'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
+      capabilities: ['pdf', 'versioned-templates', 'unicode-fonts', 'tables', 'qr', 'images-base64', 'pdfa-2b', 'lists', 'page-number-styles', 'rtl-bidi', 'cjk-line-breaking', 'font-fallback', ...(this.jobs ? ['async-jobs'] : []), ...(this.events?.enabled ? ['completion-events'] : []), ...(Object.keys(this.service.renderer.fonts).length ? ['custom-fonts'] : []), ...(config.media ? ['images-media', 'store-media'] : [])],
       schemaVersion: this.db.schemaVersion,
     });
     await app.register((api) => this.#registerV1(api), { prefix: '/v1' });

@@ -5,6 +5,7 @@ import { TemplateText } from '../domain/template-text.js';
 import { ImageLoader } from './images.js';
 import { PageNumbers } from './page-numbers.js';
 import { PdfA } from './pdfa.js';
+import { TextFlow } from './text-flow.js';
 import { QrCode, QrTooLongError } from './qr-code.js';
 
 /** @typedef {import('../types.js').Layout} Layout */
@@ -97,6 +98,12 @@ export class Renderer {
       if (!f) throw new RenderError('UNKNOWN_FONT', `font "${page.font}" is not installed (FONTS_DIR)`, { font: page.font });
       doc.registerFont('sans', f.regular).registerFont('sans-bold', f.bold).registerFont('sans-italic', f.italic).registerFont('sans-bolditalic', f.bolditalic);
     }
+    const fallback = layout.fonts?.fallback;
+    if (fallback) {
+      // The per-document fallback family draws what the main faces lack (CJK, scripts outside the main font).
+      const f = this.#family(fallback);
+      doc.registerFont('fb', f.regular).registerFont('fb-bold', f.bold).registerFont('fb-italic', f.italic).registerFont('fb-bolditalic', f.bolditalic);
+    }
     /** @type {Buffer[]} */
     const chunks = [];
     let size = 0;
@@ -110,6 +117,8 @@ export class Renderer {
     const base = page.fontSize ?? 10;
     const ctx = {
       doc, data, base, path: '', images, pdfa,
+      flow: new TextFlow(doc, { fallback: Boolean(fallback) }),
+      dir: page.direction ?? 'ltr',
       check: () => {
         if (cancel?.aborted) throw cancel.reason;
         if (this.now() > deadline) throw new RenderError('RENDER_TIMEOUT', `render exceeded RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`, { block: ctx.path });
@@ -127,22 +136,50 @@ export class Renderer {
       }
     }
     ctx.path = 'header/footer';
-    Renderer.#bands(doc, layout, data, m, base);
+    Renderer.#bands(ctx, layout, m);
     doc.end();
     await ended;
     if (size > this.limits.maxPdfBytes) throw new RenderError('PDF_TOO_LARGE', `the PDF exceeds MAX_PDF_BYTES (${this.limits.maxPdfBytes})`);
     return { pdf: Buffer.concat(chunks), pages };
   }
 
+  /**
+   * Faces of a family by id: `dejavu` (built in) or a FONTS_DIR family.
+   * @param {string} id @returns {import('./font-catalog.js').FontFaces}
+   */
+  #family(id) {
+    if (id === Renderer.DEFAULT_FONT) {
+      const d = Renderer.FONTS_DIR;
+      return { regular: `${d}${Renderer.FONTS.sans}`, bold: `${d}${Renderer.FONTS['sans-bold']}`, italic: `${d}${Renderer.FONTS['sans-italic']}`, bolditalic: `${d}${Renderer.FONTS['sans-bolditalic']}` };
+    }
+    if (!Object.hasOwn(this.fonts, id)) throw new RenderError('UNKNOWN_FONT', `font "${id}" is not installed (FONTS_DIR)`, { font: id });
+    return this.fonts[id];
+  }
+
+  /**
+   * Whether a block's text goes through {@link TextFlow} (right-to-left, CJK, fallback glyphs) instead of pdfkit's layout.
+   * @param {any} ctx @param {'ltr'|'rtl'} dir @param {{ text: string, face?: string }[]} parts
+   */
+  static #complex(ctx, dir, parts) {
+    return dir === 'rtl' || parts.some((p) => ctx.flow.needed(p.text, dir, p.face ?? 'sans'));
+  }
+
   /** @param {any} ctx @param {Record<string, any>} b */
   #block(ctx, b) {
     const { doc, data, base } = ctx;
     const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    /** @type {'ltr'|'rtl'} */
+    const dir = b.direction ?? ctx.dir;
     switch (b.type) {
       case 'heading': {
         const size = base * Renderer.HEADING[/** @type {1|2|3} */ (b.level ?? 1)];
+        const text = TemplateText.fill(b.text, [data]);
         Renderer.#ensure(doc, size * 1.6);
-        doc.font('sans-bold').fontSize(size).fillColor(b.color ?? '#111111').text(TemplateText.fill(b.text, [data]), doc.page.margins.left, doc.y, { width, align: b.align ?? 'left' });
+        if (Renderer.#complex(ctx, dir, [{ text, face: 'sans-bold' }])) {
+          doc.fontSize(size);
+          ctx.flow.paragraph([{ text, face: 'sans-bold', color: b.color ?? '#111111' }], { x: doc.page.margins.left, width, size, direction: dir, align: b.align });
+          doc.font('sans-bold').fontSize(size);
+        } else doc.font('sans-bold').fontSize(size).fillColor(b.color ?? '#111111').text(text, doc.page.margins.left, doc.y, { width, align: b.align ?? 'left' });
         doc.moveDown(0.4).font('sans').fontSize(base).fillColor('#111111');
         break;
       }
@@ -150,6 +187,13 @@ export class Renderer {
         const runs = b.runs ? b.runs.map((/** @type {any} */ r) => ({ ...r, text: TemplateText.fill(r.text, [data]) })).filter((/** @type {any} */ r) => r.text !== '') : TemplateText.runs(b.text, [data]);
         if (!runs.length) break;
         doc.fontSize(b.fontSize ?? base);
+        const styled = runs.map((/** @type {any} */ r) => ({ text: r.text, face: Renderer.#face(r), color: r.color ?? b.color ?? '#111111' }));
+        if (Renderer.#complex(ctx, dir, styled)) {
+          ctx.flow.paragraph(styled, { x: doc.page.margins.left, width, size: b.fontSize ?? base, direction: dir, align: b.align });
+          doc.font('sans').fontSize(b.fontSize ?? base);
+          doc.font('sans').fontSize(base).fillColor('#111111').moveDown(0.6);
+          break;
+        }
         runs.forEach((/** @type {any} */ r, /** @type {number} */ i) => {
           doc.font(Renderer.#face(r)).fillColor(r.color ?? b.color ?? '#111111');
           // pdfkit continues a line only when follow-up runs pass options alone (no position, no width).
@@ -167,18 +211,33 @@ export class Renderer {
           const label = TemplateText.fill(item.label, [data]);
           const value = TemplateText.fill(item.value, [data]);
           doc.fontSize(base);
+          const left = doc.page.margins.left;
+          if (Renderer.#complex(ctx, dir, [{ text: label, face: 'sans-bold' }, { text: value }])) {
+            // Right-to-left: the label column sits on the right.
+            const lx = dir === 'rtl' ? left + width - lw : left;
+            const vx = dir === 'rtl' ? left : left + lw + Renderer.PAD * 2;
+            const lr = [{ text: label, face: 'sans-bold', color: '#444444' }];
+            const vr = [{ text: value || ' ', face: 'sans', color: '#111111' }];
+            const h = Math.max(ctx.flow.height(lr, { width: lw, size: base, direction: dir }), ctx.flow.height(vr, { width: vw, size: base, direction: dir }));
+            Renderer.#ensure(doc, h + 4);
+            const y = doc.y;
+            ctx.flow.box(lr, { x: lx, y, width: lw, size: base, direction: dir });
+            ctx.flow.box(vr, { x: vx, y, width: vw, size: base, direction: dir });
+            doc.y = y + h + 4;
+            continue;
+          }
           const h = Math.max(doc.font('sans-bold').heightOfString(label, { width: lw }), doc.font('sans').heightOfString(value || ' ', { width: vw }));
           Renderer.#ensure(doc, h + 4);
           const y = doc.y;
-          doc.font('sans-bold').fillColor('#444444').text(label, doc.page.margins.left, y, { width: lw });
-          doc.font('sans').fillColor('#111111').text(value, doc.page.margins.left + lw + Renderer.PAD * 2, y, { width: vw });
+          doc.font('sans-bold').fillColor('#444444').text(label, left, y, { width: lw });
+          doc.font('sans').fillColor('#111111').text(value, left + lw + Renderer.PAD * 2, y, { width: vw });
           doc.y = y + h + 4;
         }
         doc.x = doc.page.margins.left;
         doc.moveDown(0.4);
         break;
       }
-      case 'table': this.#table(ctx, b, width); break;
+      case 'table': this.#table(ctx, b, width, dir); break;
       case 'image': {
         const bytes = /** @type {Buffer} */ (ctx.images.get(ctx.path));
         const colour = ctx.pdfa ? ImageLoader.colour(bytes) : null;
@@ -229,7 +288,7 @@ export class Renderer {
         break;
       }
       case 'pageBreak': doc.addPage(); break;
-      case 'list': this.#list(ctx, b, width); break;
+      case 'list': this.#list(ctx, b, width, dir); break;
       default: throw new RenderError('RENDER_FAILED', `unknown block type ${b.type}`, { block: ctx.path });
     }
   }
@@ -252,8 +311,11 @@ export class Renderer {
     });
   }
 
-  /** @param {any} ctx @param {Record<string, any>} b @param {number} width */
-  #table(ctx, b, width) {
+  /**
+   * Right-to-left tables put the first column on the right; cells needing {@link TextFlow} use it.
+   * @param {any} ctx @param {Record<string, any>} b @param {number} width @param {'ltr'|'rtl'} dir
+   */
+  #table(ctx, b, width, dir) {
     const { doc, data, base } = ctx;
     const rows = TemplateText.get(data, b.rows);
     if (!Array.isArray(rows)) throw new RenderError('RENDER_FAILED', `"${b.rows}" is not an array in data`, { block: `${ctx.path}.rows` });
@@ -265,9 +327,11 @@ export class Renderer {
     const left = doc.page.margins.left;
     const bottom = () => doc.page.height - doc.page.margins.bottom;
     const usable = doc.page.height - doc.page.margins.top - doc.page.margins.bottom;
+    const rtl = dir === 'rtl';
+    const start = rtl ? 'right' : 'left';
     /** @typedef {{ text: string, w: number, align: string, font: string }} Cell */
     /** One cell per column. @param {string[]} texts @param {string} font @returns {Cell[]} */
-    const byColumn = (texts, font) => texts.map((text, i) => ({ text, w: widths[i], align: b.columns[i].align ?? 'left', font }));
+    const byColumn = (texts, font) => texts.map((text, i) => ({ text, w: widths[i], align: b.columns[i].align ?? start, font }));
     /** Cells of a static row, each `colspan` columns wide. @param {{ cells: { text: string, colspan?: number, align?: string, bold?: boolean }[] }} row @param {boolean} bold @returns {Cell[]} */
     const spanned = (row, bold) => {
       let col = 0;
@@ -275,19 +339,31 @@ export class Renderer {
         const span = c.colspan ?? 1;
         const w = widths.slice(col, col + span).reduce((/** @type {number} */ a, /** @type {number} */ x) => a + x, 0);
         col += span;
-        return { text: TemplateText.fill(c.text, [data]), w, align: c.align ?? 'left', font: (c.bold ?? bold) ? 'sans-bold' : 'sans' };
+        return { text: TemplateText.fill(c.text, [data]), w, align: c.align ?? start, font: (c.bold ?? bold) ? 'sans-bold' : 'sans' };
       });
     };
+    /** @param {Cell} c */
+    const flowed = (c) => Renderer.#complex(ctx, dir, [{ text: c.text, face: c.font }]);
+    /** @param {Cell} c */
+    const runs = (c) => [{ text: c.text || ' ', face: c.font, color: '#111111' }];
     /** @param {Cell[]} cells */
-    const height = (cells) => Math.max(...cells.map((c) => { doc.font(c.font).fontSize(fs); return doc.heightOfString(c.text || ' ', { width: c.w - P * 2 }); })) + P * 2;
+    const height = (cells) => Math.max(...cells.map((c) => {
+      doc.font(c.font).fontSize(fs);
+      return flowed(c) ? ctx.flow.height(runs(c), { width: c.w - P * 2, size: fs, direction: dir }) : doc.heightOfString(c.text || ' ', { width: c.w - P * 2 });
+    })) + P * 2;
     /** @param {Cell[]} cells @param {string|null} fill */
     const draw = (cells, fill) => {
       const h = height(cells);
       const y = doc.y;
       if (fill) doc.save().rect(left, y, width, h).fill(fill).restore();
-      let x = left;
+      let x = rtl ? left + width : left;
       doc.fontSize(fs).fillColor('#111111');
-      for (const c of cells) { doc.font(c.font).text(c.text, x + P, y + P, { width: c.w - P * 2, align: c.align, lineBreak: true }); x += c.w; }
+      for (const c of cells) {
+        const cx = rtl ? x - c.w : x;
+        if (flowed(c)) ctx.flow.box(runs(c), { x: cx + P, y: y + P, width: c.w - P * 2, size: fs, direction: dir, align: c.align });
+        else doc.font(c.font).fillColor('#111111').text(c.text, cx + P, y + P, { width: c.w - P * 2, align: c.align, lineBreak: true });
+        x = rtl ? x - c.w : x + c.w;
+      }
       doc.save().moveTo(left, y + h).lineTo(left + width, y + h).lineWidth(0.4).strokeColor('#dddddd').stroke().restore();
       doc.y = y + h;
     };
@@ -319,9 +395,10 @@ export class Renderer {
   /**
    * Bulleted or numbered list, nested up to four levels. Markers per level: `•` `◦` `▪` `–`, or
    * `1.` `a.` `i.` `1)` when ordered. Item text takes placeholders and inline markup.
-   * @param {any} ctx @param {Record<string, any>} b @param {number} width
+   * Right-to-left lists put the markers on the right and indent from the right.
+   * @param {any} ctx @param {Record<string, any>} b @param {number} width @param {'ltr'|'rtl'} dir
    */
-  #list(ctx, b, width) {
+  #list(ctx, b, width, dir) {
     const { doc, data } = ctx;
     const size = b.fontSize ?? ctx.base;
     const indent = size * 1.4;
@@ -340,6 +417,18 @@ export class Renderer {
         doc.font('sans').fontSize(size);
         Renderer.#ensure(doc, doc.currentLineHeight(true));
         const y = doc.y;
+        const styled = runs.map((r) => ({ text: r.text, face: Renderer.#face(r), color }));
+        if (Renderer.#complex(ctx, dir, styled)) {
+          const tw = Math.max(width - depth * indent - indent - 2, size * 4);
+          const rtl = dir === 'rtl';
+          const mx = rtl ? doc.page.margins.left + width - depth * indent - indent : x;
+          ctx.flow.box([{ text: marker, face: 'sans', color }], { x: mx, y, width: indent - 2, size, direction: dir, align: rtl ? 'left' : 'right', maxLines: 1 });
+          doc.y = y;
+          ctx.flow.paragraph(styled.length ? styled : [{ text: ' ', face: 'sans', color }], { x: rtl ? doc.page.margins.left : x + indent + 2, width: tw, size, direction: dir });
+          doc.font('sans').fontSize(size).moveDown(0.15);
+          if (item.items) walk(item.items, depth + 1, item.ordered ?? ordered);
+          continue;
+        }
         doc.fillColor(color).text(marker, x, y, { width: indent - 2, align: 'right', lineBreak: false });
         const tx = x + indent + 2;
         const tw = Math.max(width - (tx - doc.page.margins.left), size * 4);
@@ -393,9 +482,10 @@ export class Renderer {
   /**
    * Header and footer on every page, with `{{page}}` / `{{pages}}` / `{{pageNumber}}` in the `pageNumbers` style. Drawn last (pages are
    * buffered) into the margins, with the bottom margin lifted so pdfkit does not add a page.
-   * @param {Doc} doc @param {Layout} layout @param {unknown} data @param {{ top: number, bottom: number }} m @param {number} base
+   * @param {any} ctx @param {Layout} layout @param {{ top: number, bottom: number }} m
    */
-  static #bands(doc, layout, data, m, base) {
+  static #bands(ctx, layout, m) {
+    const { doc, data, base } = ctx;
     if (!layout.header && !layout.footer) return;
     const range = doc.bufferedPageRange();
     const numbers = new PageNumbers(layout.pageNumbers);
@@ -406,8 +496,13 @@ export class Renderer {
       const keep = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;
       doc.font('sans').fontSize(base * 0.8).fillColor('#666666');
-      if (layout.header) doc.text(TemplateText.fill(layout.header.text, [vars, data]), doc.page.margins.left, Math.max(12, m.top / 2 - base / 2), { width, align: layout.header.align ?? 'left', lineBreak: false });
-      if (layout.footer) doc.text(TemplateText.fill(layout.footer.text, [vars, data]), doc.page.margins.left, doc.page.height - Math.max(12, m.bottom / 2 + base / 2), { width, align: layout.footer.align ?? 'center', lineBreak: false });
+      const bands = /** @type {const} */ ([[layout.header, Math.max(12, m.top / 2 - base / 2), ctx.dir === 'rtl' ? 'right' : 'left'], [layout.footer, doc.page.height - Math.max(12, m.bottom / 2 + base / 2), 'center']]);
+      for (const [band, y, align] of bands) {
+        if (!band) continue;
+        const text = TemplateText.fill(band.text, [vars, data]);
+        if (Renderer.#complex(ctx, ctx.dir, [{ text }])) ctx.flow.box([{ text, face: 'sans', color: '#666666' }], { x: doc.page.margins.left, y, width, size: base * 0.8, direction: ctx.dir, align: band.align ?? align, maxLines: 1 });
+        else doc.font('sans').fontSize(base * 0.8).fillColor('#666666').text(text, doc.page.margins.left, y, { width, align: band.align ?? align, lineBreak: false });
+      }
       doc.page.margins.bottom = keep;
     }
   }
