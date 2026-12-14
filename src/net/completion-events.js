@@ -87,9 +87,10 @@ export class CompletionEvents {
   async publish(job) {
     const event = CompletionEvents.event(job);
     if (!event || !this.enabled) return null;
+    const deadline = performance.now() + this.timeoutMs;
     const signal = AbortSignal.timeout(this.timeoutMs);
     const results = await Promise.allSettled([
-      this.webhook ? this.#post(event, signal) : Promise.resolve(),
+      this.webhook ? this.#post(event, signal, deadline) : Promise.resolve(),
       this.webhookOut ? this.webhookOut.post('/v1/events', { idempotencyKey: event.id, body: { type: event.type, data: event.data } }) : Promise.resolve(),
     ]);
     const failed = results.filter((r) => r.status === 'rejected');
@@ -103,16 +104,20 @@ export class CompletionEvents {
 
   /**
    * Signed POST to the completion webhook, retried on transient failures until `signal` ends the budget.
+   * The address lookup races `signal` too, and each request gets only what is left of the budget.
    * @param {{ id: string, type: string, data: object }} event @param {AbortSignal} signal
+   * @param {number} deadline `performance.now()` value at which `signal` aborts.
    */
-  async #post(event, signal) {
+  async #post(event, signal, deadline) {
     const webhook = /** @type {CompletionWebhook} */ (this.webhook);
     const guard = /** @type {NetGuard} */ (this.guard);
     const body = JSON.stringify({ id: event.id, type: event.type, createdAt: new Date(this.now()).toISOString(), data: event.data });
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
       try {
-        const target = await guard.resolve(webhook.url);
+        const target = await guard.resolve(webhook.url, { signal });
+        const left = Math.floor(deadline - performance.now());
+        if (left <= 0) throw new NetGuardError('TIMEOUT', `completion webhook: the address lookup used the ${this.timeoutMs} ms budget`, { retryable: true, statusCode: 504 });
         const t = Math.floor(this.now() / 1000);
         const path = `${target.url.pathname}${target.url.search}`;
         await HttpCaller.send(target, 'POST', {
@@ -122,7 +127,7 @@ export class CompletionEvents {
           'x-render-event': event.type,
           'x-render-delivery': event.id,
           [CompletionEvents.SIGNATURE_HEADER]: Signer.sign(body, t, [webhook.secret], { method: 'POST', path }),
-        }, body, this.timeoutMs, 'completion webhook', { signal });
+        }, body, left, 'completion webhook', { signal });
         return;
       } catch (err) {
         const retryable = err instanceof NetGuardError ? err.retryable : err instanceof CallError ? err.retryable : false;

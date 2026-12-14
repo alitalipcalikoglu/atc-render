@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
-import { Signer } from '@atc-web/atc-service-core/http';
+import { NetGuard, Signer } from '@atc-web/atc-service-core/http';
 import { Config } from '../src/config.js';
 import { JobRunner } from '../src/domain/job-runner.js';
 import { CompletionEvents } from '../src/net/completion-events.js';
@@ -202,5 +202,25 @@ test('eventStatus: disabled without targets; pending while queued and on a cut-o
   } finally {
     await s.app.close();
     await hook.close();
+  }
+});
+
+test('completion events: a DNS lookup that outlives COMPLETION_TIMEOUT_MS fails with TIMEOUT at the deadline and sends nothing', async () => {
+  const rx = await receiver();
+  try {
+    const port = new URL(rx.url).port;
+    const lookup = /** @type {any} */ (() => new Promise((r) => setTimeout(() => r([{ address: '127.0.0.1', family: 4 }]), 600)));
+    const guard = new NetGuard({ allowHttp: true, allowPrivate: true, allowedHosts: ['hooks.example'], lookup });
+    const events = new CompletionEvents({ webhook: { url: `http://hooks.example:${port}/hook`, secret: SECRET, allowedHosts: ['hooks.example'], allowPrivate: true, allowHttp: true }, webhookOut: null, timeoutMs: 150, guard });
+    const job = /** @type {any} */ ({ id: 'rnd_1', status: 'succeeded', template: 'ok', version: 1, pages: 1, bytes: 10, file_id: null, error_code: null, finished_at: Date.now() });
+    const started = performance.now();
+    await assert.rejects(events.publish(job), /deadline passed|address lookup used/);
+    const took = performance.now() - started;
+    assert.ok(took >= 140 && took < 500, `ended at the 150 ms budget, took ${Math.round(took)} ms`);
+    await new Promise((r) => setTimeout(r, 650));
+    assert.equal(rx.seen.length, 0, 'nothing sent after the lookup finally answered');
+    assert.equal(events.stats.failed, 1);
+  } finally {
+    await rx.close();
   }
 });

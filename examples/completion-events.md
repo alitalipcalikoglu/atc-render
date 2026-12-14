@@ -55,7 +55,7 @@ Each event is published as `POST /v1/events { "type": "render.completed", "data"
 
 ## Delivery
 
-- Best effort: transient failures (network, 408/425/429/5xx) are retried with backoff inside `COMPLETION_TIMEOUT_MS` (default 5 s) for all targets together. A failure is logged and counted in `render_completion_events_total{result="failed"}`; the job's status never changes.
+- Best effort: transient failures (network, 408/425/429/5xx) are retried with backoff inside `COMPLETION_TIMEOUT_MS` (default 5 s) for all targets together. The webhook's address lookup counts against the same budget: a DNS resolver that does not answer in time ends the announcement as a timeout and nothing is sent. A failure is logged and counted in `render_completion_events_total{result="failed"}`; the job's status never changes.
 - Each job shows the outcome as `eventStatus` (`GET /v1/renders/:id` and the list): `pending` (a target is configured and the job has not finished, or the announcement is under way), `sent` (every target accepted it), `failed` (refused, out of budget, or cut off by a crash; marked at the next start), `disabled` (no target was configured when the job was submitted; also jobs from before 1.42).
 - The webhook host must be on the allowlist; its address is resolved and checked at every delivery (public addresses only unless `COMPLETION_WEBHOOK_ALLOW_PRIVATE=true`) and pinned for the connection, so DNS cannot redirect it to an internal service. `http://` only with `ALLOW_INSECURE_URLS=true` (a local install).
 - On shutdown the service waits for announcements in flight; `COMPLETION_TIMEOUT_MS` is part of the shutdown budget (`kill_timeout` 45 s).

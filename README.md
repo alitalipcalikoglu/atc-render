@@ -113,7 +113,7 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `COMPLETION_WEBHOOK_URL`, `COMPLETION_WEBHOOK_SECRET` | empty | Signed POST of job completion events to one receiver (both or neither; secret ≥ 32 characters). https only (http with `ALLOW_INSECURE_URLS=true`), no credentials in the URL |
 | `COMPLETION_WEBHOOK_ALLOWED_HOSTS`, `COMPLETION_WEBHOOK_ALLOW_PRIVATE` | the URL's host, `false` | Host allowlist (exact or parent domain) the webhook URL must match; private and loopback addresses only with `ALLOW_PRIVATE=true` (an internal receiver). The resolved address is checked and pinned at every delivery |
 | `WEBHOOK_OUT_URL`, `WEBHOOK_OUT_API_KEY` | empty | atc-webhook-out to publish job completion events through (`POST /v1/events`, a `publish`-role key; both or neither) |
-| `COMPLETION_TIMEOUT_MS` | `5000` | Budget of one completion announcement, every target and retry together (1 000–60 000; duration forms accepted) |
+| `COMPLETION_TIMEOUT_MS` | `5000` | Budget of one completion announcement, every target, retry and address lookup together (1 000–60 000; duration forms accepted) |
 
 ## Security notes
 
