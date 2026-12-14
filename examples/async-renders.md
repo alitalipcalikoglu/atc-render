@@ -15,7 +15,7 @@ curl -X POST "$RENDER/v1/renders" -H "Authorization: Bearer $KEY" -H 'content-ty
 
 ```json
 { "job": { "id": "rnd_mv7q2b1k9c4e7a0d3f6b2e81", "status": "queued", "template": "monthly-report", "version": 4, "filename": "report-2026-09.pdf", "store": false,
-  "createdBy": "billing", "createdAt": "2026-10-16T08:00:00.000Z", "startedAt": null, "finishedAt": null, "pages": null, "bytes": null, "error": null, "result": null } }
+  "createdBy": "billing", "createdAt": "2026-10-16T08:00:00.000Z", "startedAt": null, "finishedAt": null, "pages": null, "bytes": null, "error": null, "eventStatus": "disabled", "result": null } }
 ```
 
 The template version is pinned now: publishing version 5 while the job waits does not change it. Template, data size and `store` without media are checked at submit and answer the same errors as `/v1/render`.
@@ -78,7 +78,7 @@ With media configured, a job PDF larger than `RENDER_INLINE_MAX_BYTES` (8 MiB by
 curl "$RENDER/v1/renders?status=failed&limit=20" -H "Authorization: Bearer $KEY"
 ```
 
-The answer is `{ items, nextCursor }`; pass `nextCursor` back as `&cursor=` for older jobs.
+The answer is `{ items, nextCursor }`; pass `nextCursor` back as `&cursor=` for older jobs. The cursor is opaque; an edited one is `400 INVALID_CURSOR`.
 
 Only the submitting key sees its jobs; another key gets `404 JOB_NOT_FOUND`.
 

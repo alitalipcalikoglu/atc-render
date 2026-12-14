@@ -77,7 +77,7 @@ PDF responses carry `content-disposition: attachment`, `content-security-policy:
 
 ## Conventions
 
-- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor`. Templates and fonts are complete lists (`nextCursor: null`); render jobs page newest first. Jobs have `rnd_<time><random>` ids (the platform's one id format); template names are natural keys.
+- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor`. Templates and fonts are complete lists (`nextCursor: null`); render jobs page newest first with an opaque cursor (`400 INVALID_CURSOR` when edited). Jobs have `rnd_<time><random>` ids (the platform's one id format); template names are natural keys.
 - Template creation, version publishing, async render submission and cancel honour `Idempotency-Key`: a repeat with the same key (per API key and caller — the console's `X-Actor` counts — for 24 h) replays the first 2xx answer with `Idempotent-Replayed: true`; another body is `409 IDEMPOTENCY_MISMATCH`.
 
 ## Examples
@@ -148,17 +148,17 @@ test/                         node:test suites, with a PDF text extractor for co
 ## Out of scope by design
 
 - HTML/CSS input, font upload through the API (fonts are installed by the operator in `FONTS_DIR`).
-- Thai, Lao, Khmer and Burmese line breaking (they need a dictionary to find word boundaries; text in these scripts breaks at spaces only), Indic shaping beyond what the font engine does, vertical CJK text, explicit bidi embedding and isolate controls (LRE, RLE, LRO, RLO, PDF, LRI, RLI, FSI, PDI are dropped; LRM, RLM and ALM work).
+- Thai, Lao, Khmer and Burmese line breaking (they need a dictionary to find word boundaries; text in these scripts breaks at spaces only), Indic shaping beyond what the font engine does, vertical CJK text.
 - Arithmetic, number or date formatting inside layouts (send formatted values).
 - Fillable forms, digital signatures, encryption; PDF/A levels other than 2b (no 1a/1b, 2a/2u tagging, 3).
 - Guaranteed delivery of completion events: they are best effort within `COMPLETION_TIMEOUT_MS` (use atc-webhook-out for subscriber retries); polling `GET /v1/renders/:id` stays the source of truth. Synchronous requests over `RENDER_CONCURRENCY` are still refused with 429; queued jobs wait for a slot instead.
 
 ## Right-to-left and CJK text
 
-- **Direction**: `page.direction: "rtl"` makes the whole document right-to-left; `direction` on a `heading`, `text`, `keyValue`, `table` or `list` block overrides it for that block. Right-to-left text is right-aligned by default (`align: "left"` still works; `justify` is treated as the start edge), tables draw column 1 on the right, keyValue puts the label column on the right, list markers and indents sit on the right, and the header defaults to the right edge.
-- **Bidi**: every paragraph goes through the Unicode bidirectional algorithm (UAX #9: weak and neutral rules, bracket pairs, mirrored brackets), so Hebrew and Arabic read right to left while numbers and embedded Latin words keep their order, in right-to-left and left-to-right paragraphs alike. Bidi classes come from Unicode properties plus tables for digits and separators; explicit embedding and isolate controls are dropped, not honoured.
+- **Direction**: `page.direction: "rtl"` makes the whole document right-to-left; `direction` on a `heading`, `text`, `keyValue`, `table` or `list` block overrides it for that block. Right-to-left text is right-aligned by default (`align: "left"` still works; `justify` fills every line but the last to both edges by widening the spaces between words, the last line keeps the right edge), tables draw column 1 on the right, keyValue puts the label column on the right, list markers and indents sit on the right, and the header defaults to the right edge.
+- **Bidi**: every paragraph goes through the Unicode bidirectional algorithm (UAX #9: weak and neutral rules, bracket pairs, mirrored brackets), so Hebrew and Arabic read right to left while numbers and embedded Latin words keep their order, in right-to-left and left-to-right paragraphs alike. Explicit controls are honoured (X1-X10): embeddings LRE/RLE, overrides LRO/RLO, PDF, isolates LRI/RLI/FSI with PDI, up to the depth of 125; they are never drawn. Bidi classes come from Unicode properties plus tables for digits and separators. The implementation passes the Unicode conformance files BidiTest.txt and BidiCharacterTest.txt for explicit LTR and RTL paragraphs.
 - **Arabic shaping**: a font with OpenType Arabic features (DejaVu has them) shapes the text itself (joining forms, lam-alef). For a FONTS_DIR family without them the service substitutes the Unicode presentation forms (isolated, initial, medial, final, lam-alef ligatures) itself.
-- **CJK**: Chinese, Japanese and Korean text breaks between any two characters, except before closing punctuation (`。`, `、`, `」`, small kana, ...) and after opening brackets (`「`, `（`, ...); Latin words in the same paragraph still break at spaces.
+- **CJK**: Chinese, Japanese and Korean text breaks between any two characters, except before closing punctuation (`。`, `、`, `」`, small kana, ...) and after opening brackets (`「`, `（`, ...); Latin words in the same paragraph still break at spaces. `justify` on a CJK line spaces out the characters (never after an opening bracket or before closing punctuation); the last line keeps the start edge.
 - **Fallback font**: `fonts: { fallback: "<family>" }` at the top of the layout names a family (`dejavu` or a FONTS_DIR id) that draws every character the main family lacks, typically a CJK font behind a Latin one. An unknown family is `400 UNKNOWN_FONT` on save and preview. DejaVu has no CJK glyphs: install a CJK family (for example Noto Sans CJK as `.otf`/`.ttf`) in `FONTS_DIR`.
 - Text without right-to-left or CJK characters, in a left-to-right block and without a fallback family, keeps the previous layout byte for byte.
 
@@ -175,6 +175,8 @@ Details and a full example: [examples/rtl-cjk.md](examples/rtl-cjk.md).
 ## Completion events
 
 With `COMPLETION_WEBHOOK_URL` + `COMPLETION_WEBHOOK_SECRET` and/or `WEBHOOK_OUT_URL` + `WEBHOOK_OUT_API_KEY`, every asynchronous job that ends announces it: `render.completed` (succeeded), `render.failed` or `render.cancelled`, with `data: { id, status, template, version, pages, bytes, mediaId, error, finishedAt }` (`mediaId` is the atc-media file id when the PDF was stored; never render data or the PDF). The webhook gets a POST signed with `X-Render-Signature: t=<unix>,v2=<hex>` over `t.POST\npath?query\nbody` (core `Signer`, verify with the shared secret and a 300 s tolerance), plus `X-Render-Event` and `X-Render-Delivery` (the event id `atc-render:<job>:<status>`); atc-webhook-out gets `POST /v1/events { type, data }` with that id as `Idempotency-Key`. Delivery is best effort inside `COMPLETION_TIMEOUT_MS`, retried on transient failures; `/metrics` counts `render_completion_events_total{result="sent|failed"}`. Details: [examples/completion-events.md](examples/completion-events.md).
+
+Every job carries `eventStatus`: `pending` (a target is configured and the job has not finished, or the announcement is under way), `sent`, `failed` (refused, out of budget, or cut off by a crash; marked at the next start) or `disabled` (no target configured when it was submitted; jobs from before 1.42 too).
 
 ## Audit events
 

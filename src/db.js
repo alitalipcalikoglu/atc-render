@@ -106,5 +106,10 @@ export class Database extends CoreDatabase {
     -- PDF/A-2b output requested for an asynchronous render (POST /v1/renders { pdfa: true }).
     ALTER TABLE jobs ADD COLUMN pdfa INTEGER NOT NULL DEFAULT 0;
     `,
+    `
+    -- Delivery of the job's completion event (CompletionEvents.STATUS). Jobs from before this
+    -- migration carry 'disabled': their delivery was not recorded.
+    ALTER TABLE jobs ADD COLUMN event_status TEXT NOT NULL DEFAULT 'disabled' CHECK (event_status IN ('pending', 'sent', 'failed', 'disabled'));
+    `,
   ];
 }

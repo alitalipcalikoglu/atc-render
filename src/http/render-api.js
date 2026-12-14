@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { Cursor } from '@atc-web/atc-service-core/pagination';
+import { Ids } from '@atc-web/atc-service-core/ids';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import { AuditClient } from '@atc-web/atc-service-core/audit';
@@ -19,6 +21,11 @@ import { AuditMetrics } from '../audit-metrics.js';
 
 /** HTTP surface: templates (write role), rendering (read role), previews of unsaved layouts (write role). */
 export class RenderApi {
+  /** Position of the job list: the last job id seen (opaque to callers). @param {Record<string, unknown>} p @returns {p is { id: string }} */
+  static isJobCursor(p) {
+    return typeof p.id === 'string' && Ids.is('rnd', p.id);
+  }
+
   static READY_CACHE_MS = 10_000;
   static PDF_CSP = "default-src 'none'; sandbox";
 
@@ -186,9 +193,9 @@ export class RenderApi {
       api.get('/renders', { ...read, schema: { querystring: Schemas.jobsQuery } }, async (request) => {
         const q = /** @type {{ status?: string, limit?: string, cursor?: string }} */ (request.query);
         const limit = q.limit ? Number(q.limit) : 50;
-        const rows = jobs.jobs.list(owner(request), { status: q.status, before: q.cursor, limit: limit + 1 });
+        const rows = jobs.jobs.list(owner(request), { status: q.status, before: q.cursor === undefined ? undefined : Cursor.decode(q.cursor, RenderApi.isJobCursor).id, limit: limit + 1 });
         const page = rows.slice(0, limit);
-        return { items: page.map(Views.job), nextCursor: rows.length > limit ? page[page.length - 1].id : null };
+        return { items: page.map(Views.job), nextCursor: rows.length > limit ? Cursor.encode({ id: page[page.length - 1].id }) : null };
       });
       api.get('/renders/:id', { ...read, schema: { params: Schemas.jobParams } }, async (request) => ({ job: Views.job(jobs.get(jobId(request), owner(request))) }));
       api.post('/renders/:id/cancel', {

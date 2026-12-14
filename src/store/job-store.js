@@ -23,17 +23,21 @@
  * @property {number} created_at
  * @property {number|null} started_at
  * @property {number|null} finished_at
+ * @property {'pending'|'sent'|'failed'|'disabled'} event_status  Completion event delivery (CompletionEvents.STATUS).
  */
 
 /** Persistence of asynchronous render jobs. */
 export class JobStore {
-  static COLUMNS = 'id, owner, actor, template, version, data, filename, store, pdfa, status, error_code, error_message, pages, bytes, file_id, url, url_expires_at, created_at, started_at, finished_at';
+  static COLUMNS = 'id, owner, actor, template, version, data, filename, store, pdfa, status, error_code, error_message, pages, bytes, file_id, url, url_expires_at, created_at, started_at, finished_at, event_status';
 
   /** @param {Database} db */
   constructor(db) {
     const c = JobStore.COLUMNS;
     this.stmt = {
-      insert: db.prepare('INSERT INTO jobs (id, owner, actor, template, version, data, filename, store, pdfa, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'queued\', ?)'),
+      insert: db.prepare('INSERT INTO jobs (id, owner, actor, template, version, data, filename, store, pdfa, status, created_at, event_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'queued\', ?, ?)'),
+      eventStatus: db.prepare("UPDATE jobs SET event_status = ? WHERE id = ? AND event_status = 'pending'"),
+      // A finished job whose announcement a crash interrupted is not going to be delivered.
+      lostEvents: db.prepare("UPDATE jobs SET event_status = 'failed' WHERE event_status = 'pending' AND status IN ('succeeded', 'failed', 'cancelled')"),
       get: db.prepare(`SELECT ${c} FROM jobs WHERE id = ?`),
       pdf: db.prepare('SELECT pdf FROM jobs WHERE id = ?'),
       list: db.prepare(`SELECT ${c} FROM jobs WHERE owner = ? AND (? IS NULL OR status = ?) AND id < ? ORDER BY id DESC LIMIT ?`),
@@ -52,8 +56,10 @@ export class JobStore {
     };
   }
 
-  /** @param {{ id: string, owner: string, actor: string, template: string, version: number, data: string, filename: string, store: boolean, pdfa?: boolean }} j @param {number} now */
-  insert(j, now) { this.stmt.insert.run(j.id, j.owner, j.actor, j.template, j.version, j.data, j.filename, j.store ? 1 : 0, j.pdfa ? 1 : 0, now); }
+  /** @param {{ id: string, owner: string, actor: string, template: string, version: number, data: string, filename: string, store: boolean, pdfa?: boolean, eventStatus: 'pending'|'disabled' }} j @param {number} now */
+  insert(j, now) { this.stmt.insert.run(j.id, j.owner, j.actor, j.template, j.version, j.data, j.filename, j.store ? 1 : 0, j.pdfa ? 1 : 0, now, j.eventStatus); }
+  /** Outcome of a pending announcement. @param {string} id @param {'sent'|'failed'} status */
+  eventStatus(id, status) { this.stmt.eventStatus.run(status, id); }
   /** @param {string} id @returns {JobRow|undefined} */
   get(id) { return /** @type {any} */ (this.stmt.get.get(id)); }
   /** @param {string} id @returns {Buffer|null} */
@@ -73,8 +79,8 @@ export class JobStore {
   }
   /** @param {string} id */
   requeue(id) { this.stmt.requeue.run(id); }
-  /** Jobs left running by a crash go back to the queue. */
-  recover() { return Number(this.stmt.recover.run().changes); }
+  /** Jobs left running by a crash go back to the queue; announcements a crash cut off count as failed. */
+  recover() { this.stmt.lostEvents.run(); return Number(this.stmt.recover.run().changes); }
   /** False when the job is no longer running (cancelled meanwhile). @param {string} id @param {{ pages: number, bytes: number, pdf: Buffer|null, fileId: string|null, url: string|null, urlExpiresAt: number|null }} r @param {number} now */
   succeed(id, r, now) { return Number(this.stmt.succeed.run(r.pages, r.bytes, r.pdf, r.fileId, r.url, r.urlExpiresAt, now, id).changes) === 1; }
   /** A newly signed media URL. @param {string} id @param {string} url @param {number|null} expiresAt */

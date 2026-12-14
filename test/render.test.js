@@ -186,7 +186,7 @@ test('templates: a version pinned by a queued job survives the prune', async () 
   t.service.create({ name: 'inv', layout }, 'tester');
   t.service.publish('inv', { layout }, 'tester'); // v2
   const jobs = new JobStore(t.db);
-  jobs.insert({ id: 'rnd_pinned', owner: 'k', actor: 'tester', template: 'inv', version: 1, data: '{}', filename: 'pinned.pdf', store: false }, Date.now());
+  jobs.insert({ id: 'rnd_pinned', owner: 'k', actor: 'tester', template: 'inv', version: 1, data: '{}', filename: 'pinned.pdf', store: false, eventStatus: 'disabled' }, Date.now());
   t.service.publish('inv', { layout }, 'tester'); // v3: would prune v1
   assert.ok(t.templates.version('inv', 1), 'v1 is pinned by the queued job');
   t.service.publish('inv', { layout }, 'tester'); // v4: prunes v2, keeps v1

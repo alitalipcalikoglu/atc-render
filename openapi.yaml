@@ -467,7 +467,7 @@ paths:
       parameters:
         - { name: status, in: query, required: false, schema: { type: string, enum: [queued, running, succeeded, failed, cancelled] } }
         - { name: limit, in: query, required: false, description: "1-200, default 50.", schema: { type: string, pattern: "^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$" } }
-        - { name: cursor, in: query, required: false, description: "Opaque `nextCursor` from the previous page.", schema: { $ref: "#/components/schemas/JobId" } }
+        - { name: cursor, in: query, required: false, description: "Opaque `nextCursor` from the previous page; anything else is `400 INVALID_CURSOR`.", schema: { type: string, minLength: 1, maxLength: 512 } }
       responses:
         "200":
           description: Jobs.
@@ -680,7 +680,7 @@ components:
     JobId: { type: string, pattern: "^rnd_[0-9a-z]{6,12}[0-9a-f]{16}$", description: "Platform id format: `rnd_<time><random>`." }
     Job:
       type: object
-      required: [id, status, template, version, filename, store, pdfa, createdBy, createdAt, startedAt, finishedAt, pages, bytes, error, result]
+      required: [id, status, template, version, filename, store, pdfa, createdBy, createdAt, startedAt, finishedAt, pages, bytes, error, eventStatus, result]
       properties:
         id: { $ref: "#/components/schemas/JobId" }
         status: { type: string, enum: [queued, running, succeeded, failed, cancelled] }
@@ -698,6 +698,10 @@ components:
         error:
           type: [object, "null"]
           properties: { code: { type: string }, message: { type: string } }
+        eventStatus:
+          type: string
+          enum: [pending, sent, failed, disabled]
+          description: "Completion event delivery: `pending` (events are configured and the job has not finished, or its announcement is under way), `sent` (every target accepted it), `failed` (a target refused it, the budget ran out, or a crash cut it off), `disabled` (no target was configured when the job was submitted; also jobs from before 1.42)."
         result:
           type: [object, "null"]
           description: "Succeeded only: `{ download }` (GET it with the same key) or, with store, `{ fileId, url, expiresAt }` (the URL expires after DOWNLOAD_TTL_SEC; `GET /v1/renders/{id}/url` signs a new one). A PDF over RENDER_INLINE_MAX_BYTES is stored in media even without store."

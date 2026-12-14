@@ -188,7 +188,7 @@ test('API: pdfa on renders, previews and jobs; the job view reports it', async (
   assert.equal(Views.job(/** @type {any} */ (jobs.jobs.get(jobs.submit({ template: 'a' }, 'console', 'console').id))).pdfa, false);
 });
 
-test('migration 5: jobs gain pdfa, existing jobs read as not PDF/A', () => {
+test('migrations 5 and 6: jobs gain pdfa and event_status; existing jobs read as not PDF/A, event delivery not recorded', () => {
   const dir = mkdtempSync(join(tmpdir(), 'render-mig5-'));
   try {
     const path = join(dir, 'render.db');
@@ -197,8 +197,10 @@ test('migration 5: jobs gain pdfa, existing jobs read as not PDF/A', () => {
     old.prepare("INSERT INTO jobs (id, owner, actor, template, version, data, filename, status, created_at) VALUES ('rnd_x', 'k', 'k', 't', 1, '{}', 'f', 'queued', 0)").run();
     old.close();
     const db = new Database(path);
-    assert.equal(db.schemaVersion, 5);
+    assert.equal(db.schemaVersion, 6);
     assert.equal(Number(db.prepare('SELECT pdfa FROM jobs').get()?.pdfa), 0);
+    assert.equal(db.prepare('SELECT event_status FROM jobs').get()?.event_status, 'disabled');
+    assert.throws(() => db.prepare("UPDATE jobs SET event_status = 'maybe'").run(), /CHECK constraint/);
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

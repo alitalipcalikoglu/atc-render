@@ -19,6 +19,7 @@ export class Views {
       createdAt: Views.iso(j.created_at), startedAt: j.started_at === null ? null : Views.iso(j.started_at), finishedAt: j.finished_at === null ? null : Views.iso(j.finished_at),
       pages: j.pages === null ? null : Number(j.pages), bytes: j.bytes === null ? null : Number(j.bytes),
       error: j.error_code ? { code: j.error_code, message: j.error_message ?? '' } : null,
+      eventStatus: j.event_status,
       result: j.status !== 'succeeded' ? null : j.file_id
         ? { fileId: j.file_id, url: j.url, expiresAt: j.url_expires_at === null ? null : Views.iso(j.url_expires_at) }
         : { download: `/v1/renders/${j.id}/pdf` },

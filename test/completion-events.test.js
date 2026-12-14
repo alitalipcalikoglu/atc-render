@@ -120,6 +120,9 @@ test('completion events: completed, failed and cancelled jobs are announced to t
     }
     assert.deepEqual(events.stats, { sent: 4, failed: 0 });
     assert.match((await app.inject({ url: '/metrics', headers: bearer(RW_KEY) })).body, /render_completion_events_total\{result="sent"\} 4/);
+    for (const j of [done, stored, failed, cancelled]) {
+      assert.equal((await app.inject({ url: `/v1/renders/${j.id}`, headers: bearer(RW_KEY) })).json().job.eventStatus, 'sent', `${j.id} eventStatus`);
+    }
   } finally {
     await app.close();
     await hook.close();
@@ -148,7 +151,8 @@ test('completion events: transient failures are retried; a refused target is log
     await settle(s.jobs);
     assert.deepEqual([blocked.seen.length, s.events.stats.failed], [0, 1]);
     assert.match(String(/** @type {any} */ (s.warnings[0])?.err?.message), /non-public address/);
-    assert.equal((await s.app.inject({ url: `/v1/renders/${job.id}`, headers: bearer(RW_KEY) })).json().job.status, 'succeeded', 'delivery never changes the job');
+    const view = (await s.app.inject({ url: `/v1/renders/${job.id}`, headers: bearer(RW_KEY) })).json().job;
+    assert.deepEqual([view.status, view.eventStatus], ['succeeded', 'failed'], 'delivery never changes the job; its outcome is eventStatus');
   } finally {
     await s.jobs.stop();
     await s.app.close();
@@ -167,6 +171,36 @@ test('shutdown: stopping the job runner waits for completion announcements in fl
     assert.deepEqual([events.stats.sent, jobs.inFlight.size], [1, 0], 'stop() returned only after the announcement settled');
   } finally {
     await app.close();
+    await hook.close();
+  }
+});
+
+test('eventStatus: disabled without targets; pending while queued and on a cut-off announcement, failed after a crash', async () => {
+  const off = await system({});
+  try {
+    const job = await submit(off.app, { template: 'ok' });
+    await settle(off.jobs);
+    assert.equal((await off.app.inject({ url: `/v1/renders/${job.id}`, headers: bearer(RW_KEY) })).json().job.eventStatus, 'disabled');
+  } finally {
+    await off.jobs.stop();
+    await off.app.close();
+  }
+  const hook = await receiver({ delayMs: 300 });
+  const s = await system({ COMPLETION_WEBHOOK_URL: `${hook.url}/r`, COMPLETION_WEBHOOK_SECRET: SECRET, COMPLETION_WEBHOOK_ALLOW_PRIVATE: 'true' });
+  try {
+    await s.jobs.stop();
+    const queued = await submit(s.app, { template: 'ok' });
+    const view = (await s.app.inject({ url: `/v1/renders/${queued.id}`, headers: bearer(RW_KEY) })).json().job;
+    assert.deepEqual([view.status, view.eventStatus], ['queued', 'pending']);
+    // A process that died after the job finished but before the event was delivered: the next start marks it failed.
+    s.db.prepare("UPDATE jobs SET status = 'succeeded', finished_at = 1 WHERE id = ?").run(queued.id);
+    const store = new JobStore(s.db);
+    store.recover();
+    assert.equal(store.get(queued.id)?.event_status, 'failed');
+    store.eventStatus(queued.id, 'sent');
+    assert.equal(store.get(queued.id)?.event_status, 'failed', 'only a pending status takes an outcome');
+  } finally {
+    await s.app.close();
     await hook.close();
   }
 });

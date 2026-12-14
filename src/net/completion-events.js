@@ -23,6 +23,13 @@ import { ServiceClient } from '@atc-web/atc-service-core/service-client';
 export class CompletionEvents {
   static SIGNATURE_HEADER = 'x-render-signature';
   static TYPES = /** @type {const} */ ({ succeeded: 'render.completed', failed: 'render.failed', cancelled: 'render.cancelled' });
+  /**
+   * A job's `eventStatus`: `pending` (events are configured; the job has not finished, or its
+   * announcement is under way), `sent` (every target accepted it), `failed` (a target refused it, the
+   * budget ran out, or the process stopped before it was delivered), `disabled` (no target configured
+   * when the job was submitted).
+   */
+  static STATUS = /** @type {const} */ (['pending', 'sent', 'failed', 'disabled']);
 
   /**
    * @param {object} o
@@ -46,6 +53,11 @@ export class CompletionEvents {
 
   get enabled() {
     return this.webhook !== null || this.webhookOut !== null;
+  }
+
+  /** `eventStatus` of a job submitted now. @returns {'pending'|'disabled'} */
+  get initialStatus() {
+    return this.enabled ? 'pending' : 'disabled';
   }
 
   /**

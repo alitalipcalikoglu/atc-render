@@ -51,6 +51,18 @@ DejaVu has no CJK glyphs. Install a CJK family in `FONTS_DIR` (for example `Noto
 
 Lines break between any two CJK characters, never before `。` `、` `」` or small kana and never after `「` `（`. Alternatively set `page.font` to the CJK family to draw everything with it.
 
+`"align": "justify"` on that text block spreads each full line between characters to both margins; the gaps after `「` and before `。` or `」` stay closed.
+
+## Isolating inserted values
+
+A customer name inserted into a Hebrew sentence can pull the punctuation after it to the wrong side. Wrap the placeholder in FSI (U+2068) and PDI (U+2069): the value takes its own direction and counts as one neutral to the sentence around it.
+
+```json
+{ "type": "text", "direction": "rtl", "align": "justify", "text": "הלקוח \u2068{{customer}}\u2069 שילם 120 ש\"ח." }
+```
+
+With `customer` = `ACME Ltd.` the line reads (left to right on the page) `.ח"ש 120 םליש ACME Ltd. חוקלה`: the period of `Ltd.` stays after the name. Without the isolate the period sits between the right-to-left words and lands on the name's left: `... םליש .ACME Ltd חוקלה`. The controls are not drawn. In a JSON body write them as `\u2068` / `\u2069` escapes.
+
 ## Errors and pitfalls
 
 | Situation | Result |
@@ -60,6 +72,6 @@ Lines break between any two CJK characters, never before `。` `、` `」` or sm
 | A character neither family has | drawn as the font's empty box (`.notdef`); with `pdfa: true` that breaks conformance |
 
 - Thai, Lao, Khmer and Burmese do not break between words (they need a dictionary): they wrap at spaces only. Not supported.
-- Explicit bidi controls (U+202A to U+202E, U+2066 to U+2069) are removed, not honoured; use LRM (U+200E) or RLM (U+200F) marks where a neutral character sits on the wrong side.
-- `justify` in a right-to-left or CJK paragraph aligns to the start edge.
+- Explicit bidi controls work as UAX #9 defines them: LRE/RLE embed, LRO/RLO override, PDF closes them, LRI/RLI/FSI ... PDI isolate (FSI takes the direction of the first strong character inside). Prefer isolates for inserted values such as `{{name}}`: they keep the inserted text from pulling the neighbouring punctuation or digits to its side. Nesting stops at depth 125; the controls are never drawn. LRM (U+200E) and RLM (U+200F) still work for single neutral characters.
+- `justify` fills every line but a paragraph's last to both edges: right-to-left (and other word-separated) lines widen the spaces between words, so they still end at the right edge; CJK lines spread the slack between characters except after an opening bracket (`「`, `（`) or before closing punctuation (`。`, `、`, `」`). A line with nowhere to stretch, and the last line, keep the start edge.
 - Fonts with GSUB/GPOS tables are shaped by the font engine; check the result with your font before going live.

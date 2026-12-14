@@ -65,7 +65,11 @@ export class JobRunner {
     const job = this.jobs.get(id);
     if (!events?.enabled || !job) return;
     const p = events.publish(job)
-      .catch((err) => (this.log.warn ?? this.log.error).call(this.log, { err, jobId: id, status: job.status }, 'render completion event not delivered'))
+      .then((sent) => { if (sent) this.jobs.eventStatus(id, sent); })
+      .catch((err) => {
+        this.jobs.eventStatus(id, 'failed');
+        (this.log.warn ?? this.log.error).call(this.log, { err, jobId: id, status: job.status }, 'render completion event not delivered');
+      })
       .finally(() => this.inFlight.delete(p));
     this.inFlight.add(p);
   }
@@ -84,7 +88,7 @@ export class JobRunner {
     if (Buffer.byteLength(data) > this.options.maxDataBytes) throw new RenderError('DATA_TOO_LARGE', `data exceeds MAX_DATA_BYTES (${this.options.maxDataBytes})`);
     if (this.jobs.pending() >= this.options.queueMax) throw new RenderError('QUEUE_FULL', `${this.options.queueMax} jobs are already waiting (RENDER_QUEUE_MAX); retry later`);
     const id = Ids.create('rnd');
-    this.jobs.insert({ id, owner, actor, template: v.name, version: v.version, data, filename: input.filename ?? `${v.name}-v${v.version}`, store: Boolean(input.store), pdfa: Boolean(input.pdfa) }, this.now());
+    this.jobs.insert({ id, owner, actor, template: v.name, version: v.version, data, filename: input.filename ?? `${v.name}-v${v.version}`, store: Boolean(input.store), pdfa: Boolean(input.pdfa), eventStatus: this.events?.initialStatus ?? 'disabled' }, this.now());
     this.pump();
     return /** @type {JobRow} */ (this.jobs.get(id));
   }

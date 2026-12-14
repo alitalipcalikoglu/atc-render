@@ -34,7 +34,7 @@ test('Bidi: right-to-left runs, numbers, mirrored brackets, Arabic digits, mixed
   assert.equal(Bidi.visual('א (b) ג', 1), 'ג (b) א', 'N0: brackets around ltr text in an rtl paragraph take rtl');
   assert.equal(Bidi.visual('سلام ١٢٣ abc', 1), 'abc ١٢٣ مالس', 'Arabic-Indic digits stay left to right');
   assert.equal(Bidi.visual('he said "שלום עולם" ok', 0), `he said "${rev('שלום עולם')}" ok`);
-  assert.equal(Bidi.visual('a‫ב‬c', 0), 'abc'.replace('b', 'ב'), 'explicit embeddings are dropped (X9), not honoured');
+  assert.equal(Bidi.visual('a\u202Eבc\u202Cd', 0), 'acבd', 'an RLO reverses what it holds; the controls are not drawn');
   assert.deepEqual(Bidi.levels([...'אב 12'].map((c) => /** @type {number} */ (c.codePointAt(0))), 1), [1, 1, 1, 2, 2]);
   assert.deepEqual(Bidi.order([0, 1, 1, 0]), [0, 2, 1, 3]);
   assert.deepEqual(['a', 'א', 'ب', '5', '٣', ' ', ',', '+', '$', '́'].map((c) => Bidi.classOf(/** @type {number} */ (c.codePointAt(0)))), ['L', 'R', 'AL', 'EN', 'AN', 'WS', 'CS', 'ES', 'ET', 'NSM']);
@@ -134,4 +134,94 @@ test('fonts.fallback draws what the main family lacks; unknown fallback families
   const ok = await app.inject({ method: 'POST', url: '/v1/render/preview', headers: h, payload: { layout: { page: { direction: 'rtl' }, fonts: { fallback: 'dejavu' }, blocks: [{ type: 'heading', text: 'כותרת', direction: 'rtl' }, { type: 'list', items: ['א'], direction: 'ltr' }] } } });
   assert.equal(ok.statusCode, 200, ok.body);
   void service;
+});
+
+/**
+ * A pdfkit document whose `text` calls are recorded with their x position and drawn width, so a
+ * test can compare where each glyph run lands.
+ */
+function recordingDoc() {
+  const doc = new PDFDocument();
+  doc.registerFont('sans', join(Renderer.FONTS_DIR, 'DejaVuSans.ttf'));
+  /** @type {{ text: string, x: number, y: number, width: number }[]} */
+  const drawn = [];
+  const text = doc.text.bind(doc);
+  doc.text = /** @type {any} */ ((/** @type {string} */ s, /** @type {number} */ x, /** @type {number} */ y, /** @type {object} */ opts) => {
+    drawn.push({ text: s, x, y, width: doc.widthOfString(s) });
+    return text(s, x, y, opts);
+  });
+  return { doc, drawn, flow: new TextFlow(doc) };
+}
+/**
+ * Drawn runs grouped by line (same y), in drawing order.
+ * @template {{ y: number }} T @param {T[]} drawn @returns {T[][]}
+ */
+const byLine = (drawn) => {
+  /** @type {Map<number, T[]>} */
+  const lines = new Map();
+  for (const d of drawn) { const l = lines.get(d.y) ?? []; l.push(d); lines.set(d.y, l); }
+  return [...lines.values()];
+};
+const close = (/** @type {number} */ a, /** @type {number} */ b, /** @type {string} */ what) => assert.ok(Math.abs(a - b) < 0.01, `${what}: ${a} vs ${b}`);
+
+test('justify, right to left: inter-word gaps widen equally, every line but the last spans both edges, the last keeps the right edge', () => {
+  const { drawn, flow } = recordingDoc();
+  const X = 50, W = 160;
+  const text = 'שלום עולם זהו משפט ארוך בעברית שצריך להתפרס על כמה שורות כדי לבדוק יישור לשני הצדדים';
+  flow.box([{ text, face: 'sans', color: '#000' }], { x: X, y: 100, width: W, size: 10, direction: 'rtl', align: 'justify' });
+  const lines = byLine(drawn);
+  assert.ok(lines.length >= 3, `wraps into several lines (${lines.length})`);
+  for (const line of lines.slice(0, -1)) {
+    close(line[0].x, X, 'starts at the left edge');
+    const end = line[line.length - 1];
+    close(end.x + end.width, X + W, 'ends at the right edge');
+    const spaces = line.filter((d) => d.text === ' ');
+    assert.ok(spaces.length > 0, 'the line has spaces');
+    const widened = line.slice(0, -1).map((d, i) => line[i + 1].x - d.x - d.width).filter((g) => g > 0.001);
+    assert.equal(widened.length, spaces.length, 'one widened gap per space');
+    for (const g of widened) close(g, widened[0], 'every space grows by the same amount');
+  }
+  const lastLine = /** @type {typeof drawn} */ (lines.at(-1));
+  const end = /** @type {(typeof drawn)[number]} */ (lastLine.at(-1));
+  close(end.x + end.width, X + W, 'the last line keeps the right (start) edge');
+  assert.ok(lastLine[0].x > X + 1, 'and is not stretched to the left edge');
+  for (let i = 1; i < lastLine.length; i++) close(lastLine[i].x, lastLine[i - 1].x + lastLine[i - 1].width, 'natural spacing on the last line');
+});
+
+test('justify, CJK: the slack is shared between characters, never after an opening bracket or before closing punctuation', () => {
+  const { drawn, flow } = recordingDoc();
+  const X = 40, W = 150;
+  const text = '日本語の文章は「単語」の間に空白がないため、文字の間で揃えます。これは二行以上になる長い段落です。';
+  flow.box([{ text, face: 'sans', color: '#000' }], { x: X, y: 200, width: W, size: 10, align: 'justify' });
+  const lines = byLine(drawn);
+  assert.ok(lines.length >= 2, `wraps (${lines.length} lines)`);
+  let sawKinsoku = false;
+  for (const line of lines.slice(0, -1)) {
+    assert.ok(line.every((d) => [...d.text].length === 1), 'drawn one character at a time');
+    close(line[0].x, X, 'starts at the left edge');
+    const end = line[line.length - 1];
+    close(end.x + end.width, X + W, 'ends at the right edge');
+    const gap = (/** @type {number} */ i) => line[i + 1].x - (line[i].x + line[i].width);
+    const open = new Set([...'「（(']);
+    const closing = new Set([...'」。、）)']);
+    const widened = [];
+    for (let i = 0; i < line.length - 1; i++) {
+      if (open.has(line[i].text) || closing.has(line[i + 1].text)) { sawKinsoku = true; close(gap(i), 0, `no space after ${line[i].text} / before ${line[i + 1].text}`); }
+      else widened.push(gap(i));
+    }
+    assert.ok(widened.length > 0 && widened[0] > 0, 'the other gaps are widened');
+    for (const g of widened) close(g, widened[0], 'equally');
+  }
+  assert.ok(sawKinsoku, 'the text puts a bracket or closing punctuation inside a justified line');
+  const lastLine = /** @type {typeof drawn} */ (lines.at(-1));
+  close(lastLine[0].x, X, 'the last line keeps the left (start) edge');
+  for (let i = 1; i < lastLine.length; i++) close(lastLine[i].x, lastLine[i - 1].x + lastLine[i - 1].width, 'natural spacing on the last line');
+});
+
+test('justify: a line without anywhere to stretch keeps the start edge', () => {
+  const { drawn, flow } = recordingDoc();
+  flow.box([{ text: 'שלוםשלוםשלוםשלום שלום', face: 'sans', color: '#000' }], { x: 0, y: 0, width: 80, size: 10, direction: 'rtl', align: 'justify' });
+  const first = byLine(drawn)[0];
+  assert.equal(first.length, 1, 'one unbreakable word on the first line');
+  close(first[0].x + first[0].width, 80, 'right-aligned, not stretched');
 });

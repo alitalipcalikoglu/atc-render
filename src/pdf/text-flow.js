@@ -4,8 +4,8 @@ import { Bidi } from './bidi.js';
 /**
  * @typedef {{ text: string, face: string, color: string }} Run   A styled piece of logical-order text; `face` is a registered pdfkit font name.
  * @typedef {{ cp: number, run: number, face: string, level: number, skip: boolean }} Char
- * @typedef {{ text: string, face: string, color: string, width: number, shift: number }} Piece  Drawn left to right.
- * @typedef {{ pieces: Piece[], width: number }} Line
+ * @typedef {{ text: string, face: string, color: string, width: number, shift: number, odd: boolean }} Piece  Drawn left to right; `odd`: on a right-to-left level.
+ * @typedef {{ pieces: Piece[], width: number, last: boolean }} Line  `last`: the paragraph's last line (never justified).
  * @typedef {{ width: number, size: number, direction?: 'ltr'|'rtl', align?: string }} FlowOptions
  */
 
@@ -15,7 +15,11 @@ import { Bidi } from './bidi.js';
  * OpenType features ({@link ArabicShaper}), CJK line breaking (a break is allowed between any two
  * ideographs or kana, except before closing and after opening punctuation), and a fallback font for
  * characters the document font lacks. It breaks lines itself, orders each line visually, and draws it
- * piece by piece with pdfkit, without line wrapping. Thai and other scripts that need a dictionary to
+ * piece by piece with pdfkit, without line wrapping. `align: 'justify'` fills every line but a
+ * paragraph's last to both edges: by widening the spaces between words (in either direction), or, on
+ * a line with CJK text, by spacing out the characters, never after an opening bracket or before
+ * closing punctuation (the same kinsoku pairs that forbid a line break); a last line, or a line with
+ * no place to stretch, keeps the start edge (right for right-to-left). Thai and other scripts that need a dictionary to
  * find word boundaries are not supported: they break at spaces only.
  *
  * The renderer uses it only when {@link TextFlow#needed} says so; left-to-right text in the document
@@ -25,7 +29,7 @@ export class TextFlow {
   /** Faces of the `fonts.fallback` family, registered under these names, by the main face they back up. */
   static FALLBACK = /** @type {Record<string, string>} */ ({ sans: 'fb', 'sans-bold': 'fb-bold', 'sans-italic': 'fb-italic', 'sans-bolditalic': 'fb-bolditalic', mono: 'fb' });
   /** Right-to-left blocks and CJK: text with any of these goes through this engine. */
-  static #COMPLEX = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u2E80-\u2FFF\u3000-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFF00-\uFFEF\u200F\u061C]|[\uD802\uD803\uD83A\uD83B\uD840-\uD87F][\uDC00-\uDFFF]/;
+  static #COMPLEX = /[\u202A-\u202E\u2066-\u2069\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u2E80-\u2FFF\u3000-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFF00-\uFFEF\u200F\u061C]|[\uD802\uD803\uD83A\uD83B\uD840-\uD87F][\uDC00-\uDFFF]/;
   static NO_BREAK_BEFORE = new Set([0x29, 0x5d, 0x7d, 0x2c, 0x2e, 0x21, 0x3f, 0x3a, 0x3b, 0x3001, 0x3002, 0xff0c, 0xff0e, 0x30fb, 0xff1a, 0xff1b, 0xff1f, 0xff01, 0x30fc, 0x300d, 0x300f, 0xff09, 0x3011, 0x3015, 0x3009, 0x300b, 0x3019, 0x3017, 0x301b, 0xff5d, 0xff3d, 0x3063, 0x3083, 0x3085, 0x3087, 0x30c3, 0x30e3, 0x30e5, 0x30e7]);
   static NO_BREAK_AFTER = new Set([0x28, 0x5b, 0x7b, 0x300c, 0x300e, 0xff08, 0x3010, 0x3014, 0x3008, 0x300a, 0x3018, 0x3016, 0x301a, 0xff5b, 0xff3b]);
 
@@ -209,17 +213,18 @@ export class TextFlow {
       const levels = Bidi.levels(chars.map((c) => c.cp), /** @type {0|1} */ (base));
       chars.forEach((c, i) => { c.level = levels[i]; });
       this.#shape(chars);
-      for (const [s, e] of chars.length ? this.#lines(chars, o.width, o.size) : [[0, 0]]) lines.push(this.#line(chars.slice(s, e), runs, o.size));
+      const ranges = chars.length ? this.#lines(chars, o.width, o.size) : [[0, 0]];
+      ranges.forEach(([s, e], k) => lines.push(this.#line(chars.slice(s, e), runs, o.size, k === ranges.length - 1)));
     }
     return { lines, lineHeight };
   }
 
-  /** One line in visual order. @param {Char[]} chars @param {Run[]} runs @param {number} size @returns {Line} */
-  #line(chars, runs, size) {
+  /** One line in visual order. @param {Char[]} chars @param {Run[]} runs @param {number} size @param {boolean} last @returns {Line} */
+  #line(chars, runs, size, last) {
     /** @type {{ chars: Char[], level: number }[]} */
     const groups = [];
     for (const c of chars) {
-      if (c.skip || Bidi.classOf(c.cp) === 'BN') continue;
+      if (c.skip || Bidi.hidden(c.cp)) continue;
       const g = groups[groups.length - 1];
       if (g && g.level === c.level && g.chars[0].face === c.face && g.chars[0].run === c.run) g.chars.push(c);
       else groups.push({ chars: [c], level: c.level });
@@ -243,10 +248,84 @@ export class TextFlow {
         const cps = [...word].map((ch) => /** @type {number} */ (ch.codePointAt(0)));
         const flip = cps.length > 1 && odd !== this.#reversedByFont(face, word);
         const text = flip ? String.fromCodePoint(...TextFlow.reverseClusters(cps)) : word;
-        pieces.push({ text, face, color: run.color, width: this.#font(face).widthOfString(text, size), shift });
+        pieces.push({ text, face, color: run.color, width: this.#font(face).widthOfString(text, size), shift, odd });
       }
     }
-    return { pieces, width: pieces.reduce((a, p) => a + p.width, 0) };
+    return { pieces, width: pieces.reduce((a, p) => a + p.width, 0), last };
+  }
+
+  /** Whether a line holds CJK text (justified between characters). @param {Line} line */
+  static #cjkLine(line) {
+    return line.pieces.some((p) => { for (const ch of p.text) if (TextFlow.isCjk(/** @type {number} */ (ch.codePointAt(0)))) return true; return false; });
+  }
+
+  /** @param {Piece} p */
+  static #isSpace(p) {
+    return [...p.text].every((ch) => TextFlow.isSpace(/** @type {number} */ (ch.codePointAt(0))));
+  }
+
+  /**
+   * Inter-word justification: the spaces between words (not at either edge) share the slack, so the
+   * line runs from the left edge to the right edge whatever its direction. Null when there is no
+   * space to widen.
+   * @param {Line} line @param {number} width
+   * @returns {(Piece & { after: number })[]|null}
+   */
+  static #spreadWords(line, width) {
+    const { pieces } = line;
+    let first = 0;
+    let last = pieces.length - 1;
+    while (first <= last && TextFlow.#isSpace(pieces[first])) first++;
+    while (last >= first && TextFlow.#isSpace(pieces[last])) last--;
+    const gaps = [];
+    for (let i = first + 1; i < last; i++) if (TextFlow.#isSpace(pieces[i])) gaps.push(i);
+    if (gaps.length === 0) return null;
+    const extra = (width - line.width) / gaps.length;
+    const wide = new Set(gaps);
+    return pieces.map((p, i) => ({ ...p, after: wide.has(i) ? extra : 0 }));
+  }
+
+  /**
+   * Inter-character justification for CJK lines: left-to-right pieces are split into characters (a
+   * base with its combining marks), right-to-left pieces stay whole (their glyphs may be shaped
+   * together). The slack is shared by every gap between two units except after an opening bracket
+   * ({@link NO_BREAK_AFTER}) and before closing punctuation ({@link NO_BREAK_BEFORE}), and not
+   * around spaces at the line edges. Null when no gap qualifies.
+   * @param {Line} line @param {FlowOptions} o
+   * @returns {(Piece & { after: number })[]|null}
+   */
+  #spreadCharacters(line, o) {
+    /** @type {Piece[]} */
+    const units = [];
+    for (const p of line.pieces) {
+      if (p.odd || TextFlow.#isSpace(p)) { units.push(p); continue; }
+      /** @type {number[][]} */
+      const clusters = [];
+      for (const ch of p.text) {
+        const cp = /** @type {number} */ (ch.codePointAt(0));
+        if (clusters.length && Bidi.classOf(cp) === 'NSM') clusters[clusters.length - 1].push(cp);
+        else clusters.push([cp]);
+      }
+      for (const c of clusters) {
+        const text = String.fromCodePoint(...c);
+        units.push({ ...p, text, width: this.#font(p.face).widthOfString(text, o.size) });
+      }
+    }
+    let first = 0;
+    let last = units.length - 1;
+    while (first <= last && TextFlow.#isSpace(units[first])) first++;
+    while (last >= first && TextFlow.#isSpace(units[last])) last--;
+    /** @type {Set<number>} gaps by the index of the unit before them */
+    const gaps = new Set();
+    for (let i = first; i < last; i++) {
+      const a = /** @type {number} */ ([...units[i].text].at(-1)?.codePointAt(0));
+      const b = /** @type {number} */ (units[i + 1].text.codePointAt(0));
+      if (!TextFlow.NO_BREAK_AFTER.has(a) && !TextFlow.NO_BREAK_BEFORE.has(b)) gaps.add(i);
+    }
+    if (gaps.size === 0) return null;
+    const used = units.reduce((s, u) => s + u.width, 0);
+    const extra = Math.max(0, o.width - used) / gaps.size;
+    return units.map((u, i) => ({ ...u, after: gaps.has(i) ? extra : 0 }));
   }
 
   /** Total height of the laid-out text. @param {Run[]} runs @param {FlowOptions} o */
@@ -257,6 +336,17 @@ export class TextFlow {
 
   /** @param {Line} line @param {number} x @param {number} y @param {FlowOptions} o */
   #draw(line, x, y, o) {
+    if (o.align === 'justify' && !line.last && line.width < o.width) {
+      const placed = TextFlow.#cjkLine(line) ? this.#spreadCharacters(line, o) : TextFlow.#spreadWords(line, o.width);
+      if (placed) {
+        let at = x;
+        for (const p of placed) {
+          this.doc.font(p.face).fontSize(o.size).fillColor(p.color).text(p.text, at, y + p.shift, { lineBreak: false });
+          at += p.width + p.after;
+        }
+        return;
+      }
+    }
     const rtl = o.direction === 'rtl';
     const align = o.align === 'center' ? 'center' : o.align === 'right' || (rtl && o.align !== 'left') ? 'right' : 'left';
     let at = align === 'right' ? x + o.width - line.width : align === 'center' ? x + (o.width - line.width) / 2 : x;

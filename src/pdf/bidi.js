@@ -1,8 +1,10 @@
 /**
- * The Unicode Bidirectional Algorithm (UAX #9) for one paragraph at a time, without explicit
- * embeddings: rules W1-W7, N0 (bracket pairs), N1-N2, I1-I2 resolve levels; L1 and L2 order a line;
- * L4 mirrors characters on odd levels. Explicit formatting characters (LRE, RLE, LRO, RLO, PDF, LRI,
- * RLI, FSI, PDI) are removed as rule X9 does and not honoured; LRM, RLM and ALM work as strong marks.
+ * The Unicode Bidirectional Algorithm (UAX #9) for one paragraph at a time: explicit embeddings,
+ * overrides and isolates (X1-X10: LRE, RLE, LRO, RLO, PDF, LRI, RLI, FSI, PDI, a directional status
+ * stack up to depth 125 with overflow counters, isolating run sequences), then W1-W7, N0 (bracket
+ * pairs), N1-N2 and I1-I2 per isolating run sequence; L1 and L2 order a line; L4 mirrors characters on
+ * odd levels. LRM, RLM and ALM work as strong marks. Explicit formatting characters are never drawn
+ * ({@link Bidi.hidden}).
  *
  * Bidi classes come from Unicode properties the JavaScript regex engine knows (general category,
  * script blocks) plus explicit lists for digits, separators and terminators, a close approximation of
@@ -10,12 +12,21 @@
  * the other right-to-left blocks, CJK).
  */
 export class Bidi {
-  /** @typedef {'L'|'R'|'AL'|'EN'|'ES'|'ET'|'AN'|'CS'|'NSM'|'BN'|'B'|'S'|'WS'|'ON'} BidiClass */
+  /** @typedef {'L'|'R'|'AL'|'EN'|'ES'|'ET'|'AN'|'CS'|'NSM'|'BN'|'B'|'S'|'WS'|'ON'|'LRE'|'RLE'|'LRO'|'RLO'|'PDF'|'LRI'|'RLI'|'FSI'|'PDI'} BidiClass */
+  /** @typedef {{ level: number, override: 'L'|'R'|null, isolate: boolean }} StatusEntry */
+
+  /** Explicit formatting characters by code point (Bidi_Class LRE ... PDI). */
+  static EXPLICIT = /** @type {ReadonlyMap<number, BidiClass>} */ (new Map([[0x202a, 'LRE'], [0x202b, 'RLE'], [0x202c, 'PDF'], [0x202d, 'LRO'], [0x202e, 'RLO'], [0x2066, 'LRI'], [0x2067, 'RLI'], [0x2068, 'FSI'], [0x2069, 'PDI']]));
+  /** Deepest embedding level (BD2, max_depth). */
+  static MAX_DEPTH = 125;
+  /** Classes rule X9 removes: they take no part in resolving levels. */
+  static REMOVED = new Set(['LRE', 'RLE', 'LRO', 'RLO', 'PDF', 'BN']);
+  static #ISOLATE_INITIATORS = new Set(['LRI', 'RLI', 'FSI']);
 
   static #B = /[\n\r\x1C-\x1E\x85\u2029]/;
   static #S = /[\t\x0B\x1F]/;
   static #WS = /[\x0C \u1680\u2000-\u200A\u2028\u205F\u3000]/;
-  static #BN = /[\x00-\x08\x0E-\x1B\x7F-\x84\x86-\x9F\u00AD\u180E\u200B-\u200D\u202A-\u202E\u2060-\u206F\uFEFF]/;
+  static #BN = /[\x00-\x08\x0E-\x1B\x7F-\x84\x86-\x9F\u00AD\u180E\u200B-\u200D\u2060-\u2065\u206A-\u206F\uFEFF]/;
   static #NSM = /[\p{Mn}\p{Me}]/u;
   static #EN = /[0-9\u00B2\u00B3\u00B9\u06F0-\u06F9\u2070\u2074-\u2079\u2080-\u2089\u2488-\u249B\uFF10-\uFF19]|\uD835[\uDFCE-\uDFFF]/;
   static #AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD\u0890\u0891\u08E2]/;
@@ -41,6 +52,8 @@ export class Bidi {
     if (cp === 0x200e) return 'L';
     if (cp === 0x200f) return 'R';
     if (cp === 0x061c) return 'AL';
+    const explicit = Bidi.EXPLICIT.get(cp);
+    if (explicit) return explicit;
     if (Bidi.#B.test(c)) return 'B';
     if (Bidi.#S.test(c)) return 'S';
     if (Bidi.#WS.test(c)) return 'WS';
@@ -58,6 +71,12 @@ export class Bidi {
     return 'L';
   }
 
+  /** Not drawn: boundary neutrals and every explicit formatting character. @param {number} cp */
+  static hidden(cp) {
+    const t = Bidi.classOf(cp);
+    return t === 'BN' || Bidi.EXPLICIT.has(cp);
+  }
+
   /** True when the text has a right-to-left character (R or AL). @param {string} text */
   static hasRtl(text) {
     for (const ch of text) { const t = Bidi.classOf(/** @type {number} */ (ch.codePointAt(0))); if (t === 'R' || t === 'AL') return true; }
@@ -73,24 +92,185 @@ export class Bidi {
    * Resolved embedding levels of one paragraph (no paragraph separators inside).
    * @param {number[]} cps code points in logical order
    * @param {0|1} base paragraph level: 0 left-to-right, 1 right-to-left
-   * @returns {number[]} one level per code point
+   * @returns {number[]} one level per code point (characters removed by X9 take their neighbour's)
    */
   static levels(cps, base) {
     const n = cps.length;
     const orig = cps.map((cp) => Bidi.classOf(cp));
     /** @type {BidiClass[]} */
-    const t = [...orig];
-    const sos = base ? 'R' : 'L';
-    // X9: BN (and the unsupported explicit formatting characters) take no part; they get a neighbour's level at the end.
+    const types = [...orig];
+    const { pdiOf, initiatorOf } = Bidi.#isolatePairs(orig);
+    const levels = Bidi.#explicit(orig, types, pdiOf, base);
+    for (const seq of Bidi.#sequences(orig, levels, pdiOf, initiatorOf, base)) Bidi.#resolve(seq, cps, orig, types, levels);
+    // Characters removed by X9 take the level of the character before them (the paragraph level at the start).
+    for (let i = 0; i < n; i++) if (Bidi.REMOVED.has(orig[i])) levels[i] = i > 0 ? levels[i - 1] : base;
+    // L1 (per paragraph end; lines apply it again): segment separators, and whitespace and isolate
+    // formatting characters before them or at the end, take the paragraph level.
+    const trailing = (/** @type {BidiClass} */ t) => t === 'WS' || Bidi.#ISOLATE_INITIATORS.has(t) || t === 'PDI' || Bidi.REMOVED.has(t);
+    for (let i = n - 1; i >= 0 && trailing(orig[i]); i--) levels[i] = base;
+    for (let i = 0; i < n; i++) {
+      if (orig[i] !== 'S' && orig[i] !== 'B') continue;
+      levels[i] = base;
+      for (let j = i - 1; j >= 0 && trailing(orig[j]); j--) levels[j] = base;
+    }
+    return levels;
+  }
+
+  /**
+   * BD9: each isolate initiator's matching PDI and back; -1 when unmatched.
+   * @param {BidiClass[]} orig
+   */
+  static #isolatePairs(orig) {
+    const pdiOf = new Array(orig.length).fill(-1);
+    const initiatorOf = new Array(orig.length).fill(-1);
     /** @type {number[]} */
-    const idx = [];
-    for (let i = 0; i < n; i++) if (t[i] !== 'BN') idx.push(i);
+    const open = [];
+    for (let i = 0; i < orig.length; i++) {
+      const t = orig[i];
+      if (Bidi.#ISOLATE_INITIATORS.has(t)) open.push(i);
+      else if (t === 'PDI' && open.length) { const j = /** @type {number} */ (open.pop()); pdiOf[j] = i; initiatorOf[i] = j; }
+      else if (t === 'B') open.length = 0;
+    }
+    return { pdiOf, initiatorOf };
+  }
+
+  /**
+   * P2/P3 for FSI: 1 when the first strong character in [from, to), skipping isolates, is R or AL;
+   * 0 when it is L or there is none.
+   * @param {BidiClass[]} orig @param {number} from @param {number} to @param {number[]} pdiOf
+   */
+  static #firstStrong(orig, from, to, pdiOf) {
+    for (let k = from; k < to; k++) {
+      const t = orig[k];
+      if (t === 'L') return 0;
+      if (t === 'R' || t === 'AL') return 1;
+      if (Bidi.#ISOLATE_INITIATORS.has(t)) {
+        if (pdiOf[k] < 0) return 0;
+        k = pdiOf[k];
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * X1-X8: explicit embedding levels with the directional status stack. Directional overrides reset
+   * `types` (X6, and X5a-c / X6a for isolate initiators and PDI).
+   * @param {BidiClass[]} orig @param {BidiClass[]} types @param {number[]} pdiOf @param {0|1} base
+   * @returns {number[]}
+   */
+  static #explicit(orig, types, pdiOf, base) {
+    const n = orig.length;
+    const levels = new Array(n).fill(base);
+    /** @type {StatusEntry[]} */
+    const stack = [{ level: base, override: null, isolate: false }];
+    let overflowIsolates = 0;
+    let overflowEmbeddings = 0;
+    let validIsolates = 0;
+    const next = (/** @type {number} */ level, /** @type {boolean} */ rtl) => (rtl ? (level + 1) | 1 : (level + 2) & ~1);
+    for (let i = 0; i < n; i++) {
+      const t = orig[i];
+      const top = stack[stack.length - 1];
+      if (t === 'RLE' || t === 'LRE' || t === 'RLO' || t === 'LRO') {
+        // X2-X5.
+        const level = next(top.level, t === 'RLE' || t === 'RLO');
+        if (level <= Bidi.MAX_DEPTH && overflowIsolates === 0 && overflowEmbeddings === 0) stack.push({ level, override: t === 'RLO' ? 'R' : t === 'LRO' ? 'L' : null, isolate: false });
+        else if (overflowIsolates === 0) overflowEmbeddings++;
+        levels[i] = top.level;
+      } else if (Bidi.#ISOLATE_INITIATORS.has(t)) {
+        // X5a-X5c.
+        levels[i] = top.level;
+        if (top.override) types[i] = top.override;
+        const rtl = t === 'RLI' || (t === 'FSI' && Bidi.#firstStrong(orig, i + 1, pdiOf[i] < 0 ? n : pdiOf[i], pdiOf) === 1);
+        const level = next(top.level, rtl);
+        if (level <= Bidi.MAX_DEPTH && overflowIsolates === 0 && overflowEmbeddings === 0) { validIsolates++; stack.push({ level, override: null, isolate: true }); }
+        else overflowIsolates++;
+      } else if (t === 'PDI') {
+        // X6a.
+        if (overflowIsolates > 0) overflowIsolates--;
+        else if (validIsolates > 0) {
+          overflowEmbeddings = 0;
+          while (!stack[stack.length - 1].isolate) stack.pop();
+          stack.pop();
+          validIsolates--;
+        }
+        const cur = stack[stack.length - 1];
+        levels[i] = cur.level;
+        if (cur.override) types[i] = cur.override;
+      } else if (t === 'PDF') {
+        // X7.
+        if (overflowIsolates === 0) {
+          if (overflowEmbeddings > 0) overflowEmbeddings--;
+          else if (!top.isolate && stack.length >= 2) stack.pop();
+        }
+        levels[i] = top.level;
+      } else if (t === 'B') {
+        levels[i] = base; // X8
+      } else {
+        // X6 (BN keeps the level only for the X9 neighbour rule).
+        levels[i] = top.level;
+        if (top.override && t !== 'BN') types[i] = top.override;
+      }
+    }
+    return levels;
+  }
+
+  /**
+   * X10 (BD13): the isolating run sequences, each with its start and end of sequence types.
+   * @param {BidiClass[]} orig @param {number[]} levels @param {number[]} pdiOf @param {number[]} initiatorOf @param {0|1} base
+   * @returns {{ idx: number[], sos: 'L'|'R', eos: 'L'|'R' }[]}
+   */
+  static #sequences(orig, levels, pdiOf, initiatorOf, base) {
+    /** @type {number[][]} */
+    const runs = [];
+    /** @type {Map<number, number[]>} */
+    const runAt = new Map();
+    let last = -1;
+    for (let i = 0; i < orig.length; i++) {
+      if (Bidi.REMOVED.has(orig[i])) continue;
+      if (last >= 0 && levels[i] === levels[last]) runs[runs.length - 1].push(i);
+      else { const run = [i]; runs.push(run); runAt.set(i, run); }
+      last = i;
+    }
+    const kept = (/** @type {number} */ i) => !Bidi.REMOVED.has(orig[i]);
+    const dir = (/** @type {number} */ level) => /** @type {'L'|'R'} */ (level % 2 ? 'R' : 'L');
+    const out = [];
+    for (const run of runs) {
+      if (orig[run[0]] === 'PDI' && initiatorOf[run[0]] >= 0 && runAt.has(run[0])) {
+        const init = initiatorOf[run[0]];
+        // A continuation: its sequence starts at the run that ends with the matching initiator.
+        if (runs.some((r) => r[r.length - 1] === init)) continue;
+      }
+      const idx = [...run];
+      for (let end = idx[idx.length - 1]; Bidi.#ISOLATE_INITIATORS.has(orig[end]) && pdiOf[end] >= 0 && runAt.has(pdiOf[end]);) {
+        const more = /** @type {number[]} */ (runAt.get(pdiOf[end]));
+        idx.push(...more);
+        end = more[more.length - 1];
+      }
+      const first = idx[0];
+      const lastI = idx[idx.length - 1];
+      let before = /** @type {number} */ (base);
+      for (let k = first - 1; k >= 0; k--) if (kept(k)) { before = levels[k]; break; }
+      let after = /** @type {number} */ (base);
+      if (!Bidi.#ISOLATE_INITIATORS.has(orig[lastI])) for (let k = lastI + 1; k < orig.length; k++) if (kept(k)) { after = levels[k]; break; }
+      out.push({ idx, sos: dir(Math.max(before, levels[first])), eos: dir(Math.max(after, levels[lastI])) });
+    }
+    return out;
+  }
+
+  /**
+   * W1-W7, N0-N2 and I1-I2 over one isolating run sequence.
+   * @param {{ idx: number[], sos: 'L'|'R', eos: 'L'|'R' }} seq
+   * @param {number[]} cps @param {BidiClass[]} orig @param {BidiClass[]} types @param {number[]} levels
+   */
+  static #resolve({ idx, sos, eos }, cps, orig, types, levels) {
     const m = idx.length;
-    const at = (/** @type {number} */ k) => t[idx[k]];
-    const set = (/** @type {number} */ k, /** @type {BidiClass} */ v) => { t[idx[k]] = v; };
-    // W1: NSM takes the type of the previous character (sos at the start).
-    for (let k = 0; k < m; k++) if (at(k) === 'NSM') set(k, k === 0 ? /** @type {BidiClass} */ (sos) : at(k - 1));
+    const at = (/** @type {number} */ k) => types[idx[k]];
+    const set = (/** @type {number} */ k, /** @type {BidiClass} */ v) => { types[idx[k]] = v; };
+    const isolateControl = (/** @type {BidiClass} */ v) => Bidi.#ISOLATE_INITIATORS.has(v) || v === 'PDI';
+    // W1: NSM takes the type of the previous character (sos at the start, ON after an isolate initiator or PDI).
+    for (let k = 0; k < m; k++) if (at(k) === 'NSM') set(k, k === 0 ? sos : isolateControl(at(k - 1)) ? 'ON' : at(k - 1));
     // W2: EN after AL (looking back to the last strong type) becomes AN. W3: AL becomes R.
+    /** @type {BidiClass} */
     let last = sos;
     for (let k = 0; k < m; k++) {
       const v = at(k);
@@ -121,38 +301,31 @@ export class Bidi {
       if (v === 'L' || v === 'R') last = v;
       else if (v === 'EN' && last === 'L') set(k, 'L');
     }
-    const e = base ? 'R' : 'L';
+    const e = levels[idx[0]] % 2 ? 'R' : 'L';
     // N0: paired brackets take the direction of what they enclose (or of their context).
     Bidi.#brackets(idx.map((i) => cps[i]), idx.map((i) => orig[i]), at, set, sos, e);
-    // N1 and N2: neutrals between two strong types of one direction take it; the rest take the embedding direction.
-    const neutral = (/** @type {BidiClass} */ v) => v === 'B' || v === 'S' || v === 'WS' || v === 'ON';
+    // N1 and N2: neutrals (isolate controls included) between two strong types of one direction take
+    // it; the rest take the embedding direction. sos and eos stand at the edges.
+    const neutral = (/** @type {BidiClass} */ v) => v === 'B' || v === 'S' || v === 'WS' || v === 'ON' || isolateControl(v);
     for (let k = 0; k < m; k++) {
       if (!neutral(at(k))) continue;
       let end = k;
       while (end < m && neutral(at(end))) end++;
       const before = k === 0 ? sos : Bidi.#strong(at(k - 1)) ?? sos;
-      const after = end === m ? sos : Bidi.#strong(at(end)) ?? sos;
+      const after = end === m ? eos : Bidi.#strong(at(end)) ?? eos;
       const dir = before === after ? before : e;
       for (let j = k; j < end; j++) set(j, /** @type {BidiClass} */ (dir));
       k = end - 1;
     }
     // I1, I2.
-    const levels = new Array(n).fill(base);
     for (let k = 0; k < m; k++) {
-      const v = at(k);
-      levels[idx[k]] = base % 2 === 0
-        ? (v === 'R' ? base + 1 : v === 'AN' || v === 'EN' ? base + 2 : base)
-        : (v === 'L' || v === 'EN' || v === 'AN' ? base + 1 : base);
+      const i = idx[k];
+      const v = types[i];
+      const level = levels[i];
+      levels[i] = level % 2 === 0
+        ? (v === 'R' ? level + 1 : v === 'AN' || v === 'EN' ? level + 2 : level)
+        : (v === 'L' || v === 'EN' || v === 'AN' ? level + 1 : level);
     }
-    for (let i = 0; i < n; i++) if (orig[i] === 'BN') levels[i] = i > 0 ? levels[i - 1] : base;
-    // L1 (per paragraph end; lines apply it again): trailing whitespace and segment separators take the paragraph level.
-    for (let i = n - 1; i >= 0 && (orig[i] === 'WS' || orig[i] === 'BN'); i--) levels[i] = base;
-    for (let i = 0; i < n; i++) {
-      if (orig[i] !== 'S') continue;
-      levels[i] = base;
-      for (let j = i - 1; j >= 0 && (orig[j] === 'WS' || orig[j] === 'BN'); j--) levels[j] = base;
-    }
-    return levels;
   }
 
   /**
@@ -168,7 +341,8 @@ export class Bidi {
     const stack = [];
     for (let k = 0; k < cps.length; k++) {
       if (at(k) !== 'ON') continue;
-      const cp = cps[k];
+      // Canonical equivalents pair with each other (U+2329/U+232A decompose to U+3008/U+3009).
+      const cp = Bidi.#canonicalBracket(cps[k]);
       const close = Bidi.BRACKETS.get(cp);
       if (close !== undefined) {
         if (stack.length === Bidi.MAX_BRACKET_DEPTH) break;
@@ -202,6 +376,11 @@ export class Bidi {
         for (let j = k + 1; j < cps.length && orig[j] === 'NSM'; j++) set(j, /** @type {BidiClass} */ (dir));
       }
     }
+  }
+
+  /** @param {number} cp */
+  static #canonicalBracket(cp) {
+    return cp === 0x2329 ? 0x3008 : cp === 0x232a ? 0x3009 : cp;
   }
 
   /**
@@ -241,6 +420,6 @@ export class Bidi {
   static visual(text, base) {
     const cps = [...text].map((c) => /** @type {number} */ (c.codePointAt(0)));
     const levels = Bidi.levels(cps, base);
-    return Bidi.order(levels).filter((i) => Bidi.classOf(cps[i]) !== 'BN').map((i) => String.fromCodePoint(levels[i] % 2 ? Bidi.mirror(cps[i]) : cps[i])).join('');
+    return Bidi.order(levels).filter((i) => !Bidi.hidden(cps[i])).map((i) => String.fromCodePoint(levels[i] % 2 ? Bidi.mirror(cps[i]) : cps[i])).join('');
   }
 }

@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Cursor } from '@atc-web/atc-service-core/pagination';
 import { Config } from '../src/config.js';
 import { JobRunner } from '../src/domain/job-runner.js';
 import { FontCatalog } from '../src/pdf/font-catalog.js';
@@ -114,9 +115,13 @@ test('async renders: queued, drawn in the background, owner-scoped, PDF download
   assert.deepEqual([replay.statusCode, replay.headers['idempotent-replayed'], replay.json().job.id], [202, 'true', second.id], 'a repeated submit replays instead of queueing again');
   await settle(jobs);
   const p1 = (await app.inject({ url: '/v1/renders?limit=1', headers: bearer(RW_KEY) })).json();
-  assert.deepEqual([p1.items[0].id, p1.nextCursor], [second.id, second.id]);
+  assert.deepEqual([p1.items[0].id, p1.nextCursor], [second.id, Cursor.encode({ id: second.id })], 'an opaque cursor');
   const p2 = (await app.inject({ url: `/v1/renders?limit=1&cursor=${p1.nextCursor}`, headers: bearer(RW_KEY) })).json();
   assert.deepEqual([p2.items.map((/** @type {any} */ j) => j.id), p2.nextCursor], [[job.id], null], 'newest first, last page has no cursor');
+  for (const bad of [second.id, 'not-base64!', Cursor.encode({ id: 'exp_x' }), Cursor.encode({ n: 1 })]) {
+    const r = await app.inject({ url: `/v1/renders?cursor=${encodeURIComponent(bad)}`, headers: bearer(RW_KEY) });
+    assert.deepEqual([r.statusCode, r.json().error.code], [400, 'INVALID_CURSOR'], `cursor ${bad}`);
+  }
   assert.equal((await app.inject({ url: '/v1/stats', headers: bearer(RW_KEY) })).json().jobs.succeeded, 2);
   assert.match((await app.inject({ url: '/metrics', headers: bearer(RW_KEY) })).body, /render_jobs\{status="succeeded"\} 2/);
   await jobs.stop(); // the runner is stopped, so the next submit stays queued and can be cancelled
