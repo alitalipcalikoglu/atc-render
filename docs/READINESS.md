@@ -81,12 +81,16 @@ Stop, replace `DB_PATH`, start. Forward migrations apply automatically.
 `render_avg_ms_24h`, `render_pages_24h`, `render_bytes_24h` (database);
 `render_in_flight`, `render_busy_total`, `render_worker_events_total{event="killed|crashed|cancelled"}`, `render_process_uptime_seconds` (process-local).
 
+`audit_forward_enabled`, `audit_forward_events_total{result}`, `audit_forward_pending` and
+`audit_forward_refused_status` cover audit forwarding (process-local, reset on restart):
+alert on a rising `dropped`, a `pending` that does not drain or a non-zero `refused_status`.
+
 ## Logging
 Fastify request logs with request id and trace context, `authorization` redacted. Render data is
 never logged.
 
 ## Tracing
-`X-Request-Id` accepted or generated; `traceparent` continued when `TRUST_PROXY=true`.
+`X-Request-Id` accepted (up to 128 characters) or generated; `traceparent` continued when `TRUST_PROXY=true`.
 
 ## Security model
 Bearer keys: `read` renders, `write` manages templates and previews. Layouts are validated against

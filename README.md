@@ -190,7 +190,7 @@ With `AUDIT_URL` and `AUDIT_API_KEY` set, every completed write and render is fo
 
 Request logs with request id and trace context; `/metrics` (templates, renders and failures by code in 24 h, average ms, pages, bytes, in-flight, busy refusals); `/v1/stats`; `/ready`. See [docs/READINESS.md](docs/READINESS.md).
 
-Audit forwarding is observable too: `audit_forward_enabled`, `audit_forward_events_total{result="recorded|sent|dropped|failed"}` and `audit_forward_pending`. A rising `dropped`, or a `pending` that does not drain, means audit events are being lost or delayed; alert on it.
+Audit forwarding is observable too: `audit_forward_enabled`, `audit_forward_events_total{result="recorded|sent|dropped|failed"}`, `audit_forward_pending` and `audit_forward_refused_status` (the HTTP status with which the audit service currently refuses this one, for example 401 for a wrong key; 0 = none). A rising `dropped`, a `pending` that does not drain or a non-zero `refused_status` means audit events are being lost or delayed; alert on it.
 
 ## Backup / restore
 

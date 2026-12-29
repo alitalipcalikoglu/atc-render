@@ -77,6 +77,7 @@ test('API: templates, versions, render to PDF and to media, preview, validation 
   const st = json(await app.inject({ url: '/v1/stats', headers: h }));
   assert.deepEqual([st.templates, st.last24h.succeeded, st.last24h.failed, st.last24h.stored, st.last24h.errors], [1, 3, 1, 1, { RENDER_FAILED: 1 }]);
   const m = (await app.inject({ url: '/metrics', headers: bearer(READ_KEY) })).body;
+  assert.match(m, /^audit_forward_refused_status 0$/m);
   assert.match(m, /^render_templates 1$/m);
   assert.match(m, /^render_renders_24h\{outcome="succeeded"\} 3$/m);
   assert.match(m, /^render_failures_24h\{code="RENDER_FAILED"\} 1$/m);
