@@ -86,11 +86,16 @@ Stop, replace `DB_PATH`, start. Forward migrations apply automatically.
 alert on a rising `dropped`, a `pending` that does not drain or a non-zero `refused_status`.
 
 ## Logging
+
+Request lines name the route (`req.url` is its pattern, with generated ids filled in), never the URL: no query string,
+address, search term or token. Error texts lose credentials, path and query of URLs, e-mail addresses and quoted JSON
+input (service-core `LogFields`).
+
 Fastify request logs with request id and trace context, `authorization` redacted. Render data is
 never logged.
 
 ## Tracing
-`X-Request-Id` accepted (up to 128 characters) or generated; `traceparent` continued when `TRUST_PROXY_HOPS` is above 0.
+`X-Request-Id` accepted (up to 128 characters) or generated; `traceparent` continued from one of the `TRUSTED_PROXIES`.
 
 ## Security model
 Bearer keys: `read` renders, `write` manages templates and previews. Layouts are validated against
