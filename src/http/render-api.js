@@ -3,12 +3,12 @@ import { Cursor } from '@atc-web/atc-service-core/pagination';
 import { Ids } from '@atc-web/atc-service-core/ids';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
+import { Actor } from '@atc-web/atc-service-core/actor';
 import { AuditClient, AuditMetrics } from '@atc-web/atc-service-core/audit';
 import { createErrorHandler, registerInfo, registerOpenApi, registerProbes, registerRequestContext, requestOptions } from '@atc-web/atc-service-core/fastify';
 import { Idempotency } from '@atc-web/atc-service-core/idempotency';
 import { RenderError } from '../domain/errors.js';
 import { RenderService } from '../domain/render-service.js';
-import { Actor } from './actor.js';
 import { ApiKeyAuth } from './api-key-auth.js';
 import { Schemas } from './schemas.js';
 import { Views } from './views.js';
@@ -53,6 +53,7 @@ export class RenderApi {
     this.version = version;
     this.logger = logger;
     this.auth = new ApiKeyAuth(config.apiKeys);
+    this.actor = new Actor({ service: 'atc-render', actors: config.actors });
   }
 
   /** @returns {Promise<FastifyInstance>} */
@@ -67,7 +68,7 @@ export class RenderApi {
     registerRequestContext(app, { trustProxyHops: config.trustProxyHops });
     app.decorateRequest('apiKey', /** @type {any} */ (null));
     app.setErrorHandler(createErrorHandler(RenderError));
-    app.addHook('onSend', new Actor(config.actorKeys).auditHook(this.audit));
+    app.addHook('onSend', this.actor.auditHook(this.audit));
     app.setNotFoundHandler((_request, reply) => {
       reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'route not found' } });
     });
@@ -108,6 +109,7 @@ export class RenderApi {
   /** @param {FastifyInstance} api */
   async #registerV1(api) {
     api.addHook('onRequest', this.auth.hook);
+    api.addHook('onRequest', this.actor.hook);
     await api.register(rateLimit, {
       max: this.config.rateLimitMax,
       timeWindow: '1 minute',
@@ -115,7 +117,6 @@ export class RenderApi {
       errorResponseBuilder: (_request, context) => Object.assign(new Error(`rate limit exceeded, retry in ${context.after}`), { statusCode: 429, code: 'RATE_LIMITED' }),
     });
     const s = this.service;
-    const who = new Actor(this.config.actorKeys);
     const read = { preValidation: ApiKeyAuth.require('read') };
     const write = { preValidation: ApiKeyAuth.require('write') };
     const name = (/** @type {FastifyRequest} */ r) => /** @type {{ name: string }} */ (r.params).name;
@@ -124,7 +125,7 @@ export class RenderApi {
     api.get('/templates', read, async () => ({ items: this.templates.all().map(Views.template), nextCursor: null }));
 
     api.post('/templates', { config: { idempotent: true, audit: AuditClient.route('atc-render.template.create', (_r, b) => ({ type: 'template', id: b.template.name }), (_r, b) => ({ version: b.template.latestVersion })) }, ...write, schema: { body: Schemas.create } }, async (request, reply) => {
-      const t = s.create(/** @type {any} */ (request.body), who.of(request));
+      const t = s.create(/** @type {any} */ (request.body), this.actor.of(request));
       reply.header('location', `/v1/templates/${t.name}`);
       return reply.code(201).send({ template: Views.template(t) });
     });
@@ -142,7 +143,7 @@ export class RenderApi {
     });
 
     api.post('/templates/:name/versions', { config: { idempotent: true, audit: AuditClient.route('atc-render.version.create', target, (_r, b) => ({ version: b.version.version })) }, ...write, schema: { params: Schemas.nameParams, body: Schemas.version } }, async (request, reply) => {
-      const v = s.publish(name(request), /** @type {any} */ (request.body), who.of(request));
+      const v = s.publish(name(request), /** @type {any} */ (request.body), this.actor.of(request));
       return reply.code(201).send({ version: Views.version(v) });
     });
 
@@ -155,7 +156,7 @@ export class RenderApi {
       config: { audit: AuditClient.route('atc-render.document.render', (r) => ({ type: 'template', id: /** @type {any} */ (r.body).template }), (r) => ({ version: /** @type {any} */ (r.body).version ?? 'latest', store: /** @type {any} */ (r.body).store === true, pdfa: /** @type {any} */ (r.body).pdfa === true })) },
       ...read, schema: { body: Schemas.render },
     }, async (request, reply) => {
-      const r = await s.render(/** @type {any} */ (request.body), who.of(request));
+      const r = await s.render(/** @type {any} */ (request.body), this.actor.of(request));
       if (!r.stored) return RenderApi.#pdf(reply, r);
       return reply.code(201).send({ fileId: r.stored.fileId, url: r.stored.url, expiresAt: r.stored.expiresAt, pages: r.pages, bytes: r.pdf.length, version: r.version });
     });
@@ -167,12 +168,12 @@ export class RenderApi {
       },
       ...write, schema: { params: Schemas.nameParams, body: Schemas.templatePreview },
     }, async (request, reply) => {
-      const r = await s.previewTemplate(name(request), /** @type {any} */ (request.body) ?? {}, who.of(request));
+      const r = await s.previewTemplate(name(request), /** @type {any} */ (request.body) ?? {}, this.actor.of(request));
       reply.header('x-render-version', String(r.version)).header('x-render-sample-data', String(r.sampleData));
       return RenderApi.#pdf(reply, r);
     });
 
-    api.post('/render/preview', { config: { audit: AuditClient.route('atc-render.document.preview', () => ({ type: 'layout', id: 'preview' })) }, ...write, schema: { body: Schemas.preview } }, async (request, reply) => RenderApi.#pdf(reply, await s.preview(/** @type {any} */ (request.body), who.of(request))));
+    api.post('/render/preview', { config: { audit: AuditClient.route('atc-render.document.preview', () => ({ type: 'layout', id: 'preview' })) }, ...write, schema: { body: Schemas.preview } }, async (request, reply) => RenderApi.#pdf(reply, await s.preview(/** @type {any} */ (request.body), this.actor.of(request))));
 
     api.get('/fonts', read, async () => ({ default: 'dejavu', items: Object.keys(s.renderer.fonts).sort(), nextCursor: null }));
 
@@ -184,7 +185,7 @@ export class RenderApi {
         config: { idempotent: true, audit: AuditClient.route('atc-render.job.create', (_r, b) => ({ type: 'job', id: b.job.id }), (_r, b) => ({ template: b?.job?.template, version: b?.job?.version, store: b?.job?.store, pdfa: b?.job?.pdfa })) },
         ...read, schema: { body: Schemas.render },
       }, async (request, reply) => {
-        const j = jobs.submit(/** @type {any} */ (request.body), owner(request), who.of(request));
+        const j = jobs.submit(/** @type {any} */ (request.body), owner(request), this.actor.of(request));
         reply.header('location', `/v1/renders/${j.id}`);
         return reply.code(202).send({ job: Views.job(j) });
       });

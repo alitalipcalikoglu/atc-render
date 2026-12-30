@@ -43,7 +43,7 @@
  * @property {string} dbPath
  * @property {string} [dbBackupDir]
  * @property {ApiKey[]} apiKeys
- * @property {string[]} actorKeys   Key ids whose `X-Actor` header names the acting person.
+ * @property {{ keys: string[], signingKey: string|null }} actors  Keys that act for people (`ACTOR_KEYS`) and the secret their `X-Actor` is signed with (`ACTOR_SIGNING_KEY`).
  * @property {number} rateLimitMax
  * @property {number} previewRateLimitMax  Template previews per minute per key (on top of RATE_LIMIT_MAX).
  * @property {Upstream|null} media   Image blocks by file id and stored renders; null = both off.

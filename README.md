@@ -92,7 +92,8 @@ All configuration is environment variables; [.env.example](.env.example) documen
 |---|---|---|
 | `PORT`, `HOST` | `3015`, `0.0.0.0` | Listen address |
 | `RENDER_API_KEYS` | required | `id:secret[:role]`; the platform roles `read` (render), `write` (templates, preview), `readwrite` (default), `admin` (does everything `readwrite` does). A key without the role gets `403 FORBIDDEN` before the body is validated |
-| `ACTOR_KEYS` | empty | Key ids (the console) that may name the acting person in an `X-Actor` header; records show that name instead of the key id. Ignored for every other key |
+| `ACTOR_KEYS` | empty | Key ids (the console) that act for people: every write must name the person in `X-Actor` and prove it in `X-Actor-Signature`, else `400 ACTOR_REQUIRED` or `403 ACTOR_SIGNATURE_INVALID`; records show that person instead of the key id. Both headers are ignored for every other key |
+| `ACTOR_SIGNING_KEY` | empty | Secret (≥ 32 characters) shared with the console, which signs `X-Actor` with it. Set together with `ACTOR_KEYS`, both or neither; not an API key, and a different one per service |
 | `MEDIA_URL`, `MEDIA_API_KEY` | empty | atc-media for image blocks by id and `store: true` (both or neither) |
 | `MEDIA_TIMEOUT_MS`, `DOWNLOAD_TTL_SEC` | `10000`, `300` | Per media call; signed URL lifetime for stored renders |
 | `MAX_PAGES`, `MAX_TABLE_ROWS` | `50`, `5000` | Per document, per table |
@@ -181,7 +182,7 @@ Every job carries `eventStatus`: `pending` (a target is configured and the job h
 
 ## Audit events
 
-With `AUDIT_URL` and `AUDIT_API_KEY` set, every completed write and render is forwarded as one event (`success`, or `denied` on 403) with the calling key as actor (or, for an `ACTOR_KEYS` key sending `X-Actor`, that admin as actor and the key in `meta.via`): `atc-render.template.create|update|delete`, `atc-render.version.create` (meta: version), `atc-render.document.render` (target: template; meta: version, store, pdfa), `atc-render.document.preview`, `atc-render.template.preview` (target: template; meta: version, sampleData), `atc-render.job.create` (target: job; meta: template, version, store, pdfa), `atc-render.job.cancel` (target: job). Render data never appears in events. Details: [examples/audit-events.md](examples/audit-events.md).
+With `AUDIT_URL` and `AUDIT_API_KEY` set, every completed write and render is forwarded as one event (`success`, or `denied` on 403) with the calling key as actor (or, for a key in `ACTOR_KEYS`, the proven person as actor and the key in `meta.via`): `atc-render.template.create|update|delete`, `atc-render.version.create` (meta: version), `atc-render.document.render` (target: template; meta: version, store, pdfa), `atc-render.document.preview`, `atc-render.template.preview` (target: template; meta: version, sampleData), `atc-render.job.create` (target: job; meta: template, version, store, pdfa), `atc-render.job.cancel` (target: job). Render data never appears in events. Details: [examples/audit-events.md](examples/audit-events.md).
 
 ## Scaling model
 

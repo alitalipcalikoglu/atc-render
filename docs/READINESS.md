@@ -101,6 +101,9 @@ pdfkit never receives a file path or URL: images are fetched by the service from
 attachments with `content-security-policy: default-src 'none'; sandbox`. No JavaScript, links or
 form fields are written into PDFs. PDF/A-2b output embeds an sRGB ICC profile generated in-repo from the
 IEC 61966-2-1 parameters (no third-party profile file).
+Actor identity: a key in `ACTOR_KEYS` (the console) must prove the person behind every write with a signature
+under `ACTOR_SIGNING_KEY` over service id, person, key id, time and role (service-core `Actor`, checked before
+validation and idempotent replay); a leaked console key alone cannot write, nor name anyone.
 
 ## Scaling model
 **B — single-node stateful.** Templates and the render log live in one SQLite file, so one

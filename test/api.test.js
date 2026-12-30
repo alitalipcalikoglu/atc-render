@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import { RenderError } from '../src/domain/errors.js';
 import { LayoutSchema } from '../src/domain/layout-schema.js';
 import { PdfText } from './pdf-text.js';
-import { READ_KEY, RW_KEY, WRITE_KEY, bearer, buildApp, fakeMedia } from './helpers.js';
+import { ACTORS, READ_KEY, RW_KEY, WRITE_KEY, as, bearer, buildApp, fakeMedia } from './helpers.js';
 
 const json = (/** @type {import('light-my-request').Response} */ r) => JSON.parse(r.body);
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -101,15 +101,32 @@ test('API: limits — data size, layout size, concurrency 429', async (t) => {
 
 test('API: X-Actor names the author only for ACTOR_KEYS keys', async (t) => {
   const audit = new AuditClient({ target: { url: 'http://audit.test', apiKey: 'a'.repeat(40) }, logger: { warn() {}, error() {} }, fetch: async () => new Response('{}', { status: 200 }) });
-  const { app } = await buildApp(media.url, { ACTOR_KEYS: 'console' }, { audit });
+  const { app } = await buildApp(media.url, { ...ACTORS }, { audit });
   t.after(() => app.close());
-  let res = await app.inject({ method: 'POST', url: '/v1/templates', headers: { ...bearer(RW_KEY), 'x-actor': 'ayse.k' }, payload: { name: 'a', layout: invoice } });
+  let res = await app.inject({ method: 'POST', url: '/v1/templates', headers: { ...bearer(RW_KEY), ...as('ayse.k') }, payload: { name: 'a', layout: invoice } });
   assert.equal(json(res).template.createdBy, 'ayse.k');
-  res = await app.inject({ method: 'POST', url: '/v1/templates', headers: { ...bearer(WRITE_KEY), 'x-actor': 'ayse.k' }, payload: { name: 'b', layout: invoice } });
+  res = await app.inject({ method: 'POST', url: '/v1/templates', headers: { ...bearer(WRITE_KEY), ...as('ayse.k') }, payload: { name: 'b', layout: invoice } });
   assert.equal(json(res).template.createdBy, 'designer');
   const [named, plain] = audit.buffer;
   assert.deepEqual([named.actor, /** @type {any} */ (named.meta)?.via], [{ type: 'admin', id: 'ayse.k' }, 'console'], 'audit names the admin, the key stays in meta.via');
   assert.deepEqual([plain.actor?.type, /** @type {any} */ (plain.meta)?.via], ['apikey', undefined]);
+  // Nothing is written, and nothing answered from a stored Idempotency-Key, without proof of who is asking.
+  const write = (/** @type {Record<string, string>} */ headers) => app.inject({ method: 'POST', url: '/v1/templates', headers: { ...bearer(RW_KEY), 'idempotency-key': 'actor-test-1', ...headers }, payload: { name: 'c', layout: invoice } });
+  assert.equal((await write(as('ayse.k'))).statusCode, 201);
+  /** @type {[Record<string, string>, number, string][]} */
+  const refused = [
+    [{}, 400, 'ACTOR_REQUIRED'],
+    [{ 'x-actor': 'ayse.k' }, 400, 'ACTOR_REQUIRED'],
+    [{ ...as('ayse.k'), 'x-actor': 'mehmet' }, 403, 'ACTOR_SIGNATURE_INVALID'],
+    [as('ayse.k', { keyId: 'other' }), 403, 'ACTOR_SIGNATURE_INVALID'],
+    [as('ayse.k', { audience: 'atc-other' }), 403, 'ACTOR_SIGNATURE_INVALID'],
+    [as('ayse.k', { at: Date.now() - 301_000 }), 403, 'ACTOR_SIGNATURE_INVALID'],
+  ];
+  for (const [headers, status, code] of refused) {
+    const r = await write(headers);
+    assert.deepEqual([r.statusCode, r.json().error.code], [status, code], JSON.stringify(headers));
+  }
+  await assert.rejects(buildApp(media.url, { ACTOR_KEYS: 'console' }), /ACTOR_KEYS and ACTOR_SIGNING_KEY must be set together/);
 });
 
 test('contract: the role check runs before body validation', async (t) => {
