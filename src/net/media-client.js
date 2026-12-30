@@ -1,3 +1,4 @@
+import { ResponseBody } from '@atc-web/atc-service-core/http';
 import { RenderError } from '../domain/errors.js';
 
 /**
@@ -49,7 +50,7 @@ export class MediaClient {
   /** @param {Response} res @param {string} what */
   static async #message(res, what) {
     let message = `atc-media ${what} responded ${res.status}`;
-    try { const j = await res.json(); if (j?.error?.message) message = `atc-media: ${j.error.message}`; } catch { /* not JSON */ }
+    try { const j = JSON.parse(await ResponseBody.snippet(res)); if (j?.error?.message) message = `atc-media: ${j.error.message}`; } catch { /* not JSON */ }
     return message;
   }
 
@@ -58,7 +59,7 @@ export class MediaClient {
     return this.#call('POST', `/v1/files/${encodeURIComponent(id)}/urls?ttl=${ttl}`, { signal, timeout }, async (res) => {
       if (res.status === 404) throw new RenderError('RENDER_FAILED', await MediaClient.#message(res, 'urls'));
       if (!res.ok) throw await MediaClient.#refused(res, 'urls');
-      const original = (await res.json()).urls.original;
+      const original = (await ResponseBody.json(res)).urls.original;
       return { url: String(original.url), expiresAt: original.expiresAt ?? null };
     });
   }
@@ -105,7 +106,7 @@ export class MediaClient {
     const query = `visibility=private&name=${encodeURIComponent(name)}${tag ? `&tags=${encodeURIComponent(tag)}` : ''}`;
     const fileId = await this.#call('PUT', `/v1/files?${query}`, { body: /** @type {any} */ (pdf), headers: { 'content-type': 'application/pdf', 'content-length': String(pdf.length) }, signal, timeout }, async (res) => {
       if (!res.ok) throw await MediaClient.#refused(res, 'upload');
-      return String((await res.json()).file.id);
+      return String((await ResponseBody.json(res)).file.id);
     });
     try {
       return { fileId, ...await this.signed(fileId, ttl, { timeout }) };
@@ -124,7 +125,7 @@ export class MediaClient {
     const timeout = AbortSignal.timeout(this.timeoutMs);
     const files = await this.#call('GET', `/v1/files?limit=100&tag=${encodeURIComponent(tag)}`, { timeout }, async (res) => {
       if (!res.ok) throw await MediaClient.#refused(res, 'list');
-      return /** @type {{ id: string, tags?: string[] }[]} */ ((await res.json()).items);
+      return /** @type {{ id: string, tags?: string[] }[]} */ ((await ResponseBody.json(res)).items);
     });
     const stray = files.filter((f) => f.id !== keep && f.tags?.includes(tag));
     for (const f of stray) await this.#delete(f.id, timeout);

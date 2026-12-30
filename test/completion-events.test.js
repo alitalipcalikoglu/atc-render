@@ -214,7 +214,7 @@ test('completion events: a DNS lookup that outlives COMPLETION_TIMEOUT_MS fails 
     const events = new CompletionEvents({ webhook: { url: `http://hooks.example:${port}/hook`, secret: SECRET, allowedHosts: ['hooks.example'], allowPrivate: true, allowHttp: true }, webhookOut: null, timeoutMs: 150, guard });
     const job = /** @type {any} */ ({ id: 'rnd_1', status: 'succeeded', template: 'ok', version: 1, pages: 1, bytes: 10, file_id: null, error_code: null, finished_at: Date.now() });
     const started = performance.now();
-    await assert.rejects(events.publish(job), /deadline passed|address lookup used/);
+    await assert.rejects(events.publish(job), /^Error: completion webhook timed out after 150ms resolving the address$/);
     const took = performance.now() - started;
     assert.ok(took >= 140 && took < 500, `ended at the 150 ms budget, took ${Math.round(took)} ms`);
     await new Promise((r) => setTimeout(r, 650));
