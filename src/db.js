@@ -111,5 +111,16 @@ export class Database extends CoreDatabase {
     -- migration carry 'disabled': their delivery was not recorded.
     ALTER TABLE jobs ADD COLUMN event_status TEXT NOT NULL DEFAULT 'disabled' CHECK (event_status IN ('pending', 'sent', 'failed', 'disabled'));
     `,
+    `
+    -- attempts: tries that ended in a temporary failure; retry_at: when a waiting job may run again.
+    -- interruptions: how often the process died while the job ran.
+    -- sweep_at: the job started an upload whose outcome is not certain; from then on, files in media that
+    -- carry the job's tag and are not its result are deleted. NULL = nothing to look for.
+    ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN interruptions INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN retry_at INTEGER;
+    ALTER TABLE jobs ADD COLUMN sweep_at INTEGER;
+    CREATE INDEX jobs_sweep ON jobs (sweep_at) WHERE sweep_at IS NOT NULL;
+    `,
   ];
 }

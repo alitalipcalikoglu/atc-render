@@ -111,7 +111,7 @@ export class RenderService {
    * (asynchronous jobs, so big PDFs do not pile up inline in SQLite); ignored without media.
    * @param {{ template: string, version?: number, data?: unknown, filename?: string, store?: boolean, pdfa?: boolean }} input  `pdfa`: PDF/A-2b output.
    * @param {string} actor
-   * @param {{ storeAbove?: number, signal?: AbortSignal }} [opts]  `signal`: a job cancel (the render and the upload stop; rejects with CANCELLED).
+   * @param {{ storeAbove?: number, signal?: AbortSignal, tag?: string, onUpload?: () => void }} [opts]  `signal`: a job cancel (the render and the upload stop; rejects with CANCELLED). `tag`: put on the stored file. `onUpload`: called right before the upload starts.
    */
   async render(input, actor, opts = {}) {
     const v = this.version(input.template, input.version);
@@ -127,7 +127,8 @@ export class RenderService {
     // The log line for a stored render is written after the upload, so that a failed upload is
     // recorded as a failure (MEDIA_ERROR) and never as a stored success.
     try {
-      const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec, opts.signal);
+      opts.onUpload?.();
+      const stored = await /** @type {import('../net/media-client.js').MediaClient} */ (this.media).store(result.pdf, filename, this.limits.downloadTtlSec, { signal: opts.signal, tag: opts.tag });
       this.#succeeded(meta, result, true);
       return { ...result, filename, version: v.version, stored };
     } catch (err) {

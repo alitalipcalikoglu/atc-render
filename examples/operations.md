@@ -16,6 +16,8 @@ render_avg_ms_24h 41
 render_pages_24h 1960
 render_in_flight 1
 render_busy_total 0
+render_job_events_total{event="retried"} 2
+render_job_events_total{event="interrupted"} 0
 ```
 
 ## Running

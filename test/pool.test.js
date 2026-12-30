@@ -78,6 +78,26 @@ test('pool: the deadline covers the wait for a thread; work that waited past REN
   await pool.close();
 });
 
+test('regression: a refused entry does not keep a valid one waiting when its slot is free', async () => {
+  const { config } = testSystem(media.url);
+  const pool = new RenderPool({ size: 1, limits: config.limits, workerUrl: new URL('./hang-worker.js', import.meta.url) }).start();
+  try {
+    const stop = new AbortController();
+    const payload = (/** @type {object} */ o = {}) => ({ layout: {}, data: {}, meta: {}, images: new Map(), ...o });
+    const running = pool.run(payload({ layout: { hang: true } }), stop.signal);
+    const expired = pool.run(payload({ deadline: Date.now() - 1 }));
+    const valid = pool.run(payload());
+    const outcomes = Promise.allSettled([running, expired]);
+    stop.abort(new RenderError('CANCELLED', 'cancelled'));
+    await outcomes;
+    const first = await Promise.race([valid.then((r) => r.pages), new Promise((r) => setTimeout(() => r('still waiting'), 3_000).unref())]);
+    assert.equal(first, 1);
+    assert.equal(pool.stats.expired, 1);
+  } finally {
+    await pool.close();
+  }
+});
+
 test('pool: a cancelled render leaves the queue, or its worker is terminated and replaced; the slot keeps serving', async () => {
   const { config } = testSystem(media.url);
   const pool = new RenderPool({ size: 1, limits: config.limits, workerUrl: new URL('./hang-worker.js', import.meta.url) }).start();

@@ -17,15 +17,23 @@ export const MEDIA_KEY = 'm'.repeat(40);
 /** A real PNG (a QR code), 25x25 modules at scale 2. */
 export const PNG = new QrCode('atc-render').toPng({ scale: 2 });
 
-/** Fake atc-media: signed URLs, file delivery, private uploads. */
+/**
+ * Fake atc-media: signed URLs, file delivery, private uploads with tags, listing by tag, delete. `uploadStatus`,
+ * `signStatus` and `listStatus` make a call fail; `silent` stores an upload but never answers it.
+ */
 export async function fakeMedia() {
-  /** @type {{ files: Map<string, Buffer>, uploads: { name: string, size: number, type: string|undefined }[], seen: string[] }} */
-  const state = { files: new Map([['logo', PNG], ['text', Buffer.from('not an image')], ['big', Buffer.alloc(5000, 1)]]), uploads: [], seen: [] };
+  /** @type {{ files: Map<string, Buffer>, uploads: { name: string, size: number, type: string|undefined }[], seen: string[], stored: Map<string, string[]>, uploadStatus: number, signStatus: number, listStatus: number, silent: boolean }} */
+  const state = { stored: new Map(), uploadStatus: 0, signStatus: 0, listStatus: 0, silent: false, files: new Map([['logo', PNG], ['text', Buffer.from('not an image')], ['big', Buffer.alloc(5000, 1)]]), uploads: [], seen: [] };
   const server = createServer((req, res) => {
     state.seen.push(`${req.method} ${req.url}`);
     const url = new URL(req.url ?? '/', 'http://x');
     const json = (/** @type {number} */ s, /** @type {unknown} */ b) => res.writeHead(s, { 'content-type': 'application/json' }).end(JSON.stringify(b));
     const urls = /^\/v1\/files\/([^/]+)\/urls$/.exec(url.pathname);
+    const failed = urls ? state.signStatus : url.pathname === '/v1/files' ? (req.method === 'PUT' ? state.uploadStatus : state.listStatus) : 0;
+    if (failed) { req.resume(); return json(failed, { error: { code: 'X', message: `answered ${failed}` } }); }
+    if (url.pathname === '/v1/files' && req.method === 'GET') return json(200, { items: [...state.stored].filter(([, tags]) => tags.includes(String(url.searchParams.get('tag')))).map(([id, tags]) => ({ id, tags })), nextCursor: null });
+    const one = /^\/v1\/files\/([^/]+)$/.exec(url.pathname);
+    if (one && req.method === 'DELETE') return state.stored.delete(one[1]) ? res.writeHead(204).end() : json(404, { error: { code: 'NOT_FOUND', message: 'gone' } });
     // The signed URL names a public host; the client must fetch it through MEDIA_URL anyway.
     if (urls) return state.files.has(urls[1]) || urls[1].startsWith('up') ? json(200, { urls: { original: { url: `https://media.public.example/files/${urls[1]}/original?exp=1&sig=s`, expiresAt: '2030-01-01T00:00:00.000Z' } } }) : json(404, { error: { code: 'NOT_FOUND', message: 'no such file' } });
     const file = /^\/files\/([^/]+)\/original$/.exec(url.pathname);
@@ -33,7 +41,7 @@ export async function fakeMedia() {
     if (url.pathname === '/v1/files' && req.method === 'PUT') {
       const chunks = /** @type {Buffer[]} */ ([]);
       req.on('data', (c) => chunks.push(c));
-      req.on('end', () => { const id = `up${state.uploads.length + 1}`; state.uploads.push({ name: String(url.searchParams.get('name')), size: Buffer.concat(chunks).length, type: req.headers['content-type'] }); json(201, { file: { id, name: url.searchParams.get('name') } }); });
+      req.on('end', () => { const id = `up${state.uploads.length + 1}`; state.uploads.push({ name: String(url.searchParams.get('name')), size: Buffer.concat(chunks).length, type: req.headers['content-type'] }); state.stored.set(id, String(url.searchParams.get('tags') ?? '').split(',').filter(Boolean)); if (!state.silent) json(201, { file: { id, name: url.searchParams.get('name') } }); });
       return;
     }
     json(404, { error: { code: 'NOT_FOUND', message: url.pathname } });

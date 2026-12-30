@@ -80,14 +80,15 @@ export class Renderer {
    * @returns {Promise<{ pdf: Buffer, pages: number }>}
    */
   async draw(layout, data, meta, images, cancel) {
-    const deadline = this.now() + this.limits.renderTimeoutMs;
+    const startedAt = this.now();
+    const deadline = startedAt + this.limits.renderTimeoutMs;
     const blocks = Renderer.visible(layout, data);
     const page = layout.page ?? {};
     const m = { top: 56, right: 56, bottom: 56, left: 56, ...(page.margins ?? {}) };
     const pdfa = meta.pdfa === true;
     const doc = new PDFDocument({
       size: page.size ?? 'A4', layout: page.orientation ?? 'portrait', margins: m, bufferPages: true, compress: this.compress,
-      info: { Title: meta.title ?? 'Document', Producer: 'atc-render', Creator: 'atc-render' },
+      info: { Title: meta.title ?? 'Document', Producer: 'atc-render', Creator: 'atc-render', CreationDate: new Date(startedAt) },
       ...(pdfa ? PdfA.options(`${Renderer.FONTS_DIR}${Renderer.FONTS.sans}`) : {}),
     });
     if (pdfa) PdfA.apply(doc);

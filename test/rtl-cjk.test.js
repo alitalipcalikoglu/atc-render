@@ -78,7 +78,7 @@ test('TextFlow: CJK breaks between ideographs but not before closing or after op
 /** Tm x positions of a page content stream, in drawing order. @param {Buffer} pdf */
 const xs = (pdf) => [...pdf.toString('latin1').matchAll(/1 0 0 1 ([\d.]+) [\d.]+ Tm/g)].map((m) => Number(m[1]));
 
-test('render: rtl page direction right-aligns, orders text visually, mirrors tables and keyValue; ltr layouts are unchanged', async () => {
+test('render: rtl page direction right-aligns, orders text visually, mirrors tables and keyValue; ltr layouts are unchanged', async (t) => {
   const { renderer } = testSystem(media.url);
   const heb = 'שלום עולם';
   const { pdf } = await renderer.render({ page: { direction: 'rtl' }, footer: { text: 'עמוד {{page}}' }, blocks: [{ type: 'text', text: `${heb} 2026` }] }, {});
@@ -97,10 +97,11 @@ test('render: rtl page direction right-aligns, orders text visually, mirrors tab
   const list = PdfText.pages((await renderer.render({ page: { direction: 'rtl' }, blocks: [{ type: 'list', ordered: true, items: ['ראשון'] }] }, {})).pdf)[0];
   assert.ok(list.includes(rev('ראשון')) && list.replace(/\s/g, '').startsWith('.1'), list);
   const latin = { blocks: [{ type: 'heading', text: 'Fatura' }, { type: 'text', text: 'Şükran **çiçek**' }, { type: 'table', rows: 'r', columns: [{ header: 'A', value: 'x' }] }] };
-  const fixed = () => 0;
-  const a = new Renderer({ images: renderer.images, limits: renderer.limits, compress: false, now: fixed });
-  const plain = (await a.render(latin, { r: [] })).pdf.toString('latin1').replace(/\/CreationDate \(D:[^)]*\)/, '').replace(/\/ID \[[^\]]*\]/, '');
-  const ltr = (await a.render({ ...latin, page: { direction: 'ltr' } }, { r: [] })).pdf.toString('latin1').replace(/\/CreationDate \(D:[^)]*\)/, '').replace(/\/ID \[[^\]]*\]/, '');
+  // Only the injected clock may reach the document: the wall clock moves on between the two renders.
+  const a = new Renderer({ images: renderer.images, limits: renderer.limits, compress: false, now: () => 1_790_000_000_000 });
+  const plain = (await a.render(latin, { r: [] })).pdf.toString('latin1');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 1_000 });
+  const ltr = (await a.render({ ...latin, page: { direction: 'ltr' } }, { r: [] })).pdf.toString('latin1');
   assert.equal(ltr, plain, 'direction ltr changes nothing for Latin text');
 });
 

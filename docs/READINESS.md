@@ -23,9 +23,10 @@ files. Fonts (DejaVu) are vendored in `fonts/`.
 ## Persistence
 SQLite at `DB_PATH` (`./data/render.db`; Docker `/data/render.db`): `templates`,
 `template_versions` (immutable rows, pruned beyond `MAX_VERSIONS`), `renders` (one row per render
-attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 5 so far (v1 the
+attempt for stats, pruned after `RENDER_LOG_DAYS`), `jobs` (asynchronous renders). Migrations: 7 so far (v1 the
 template and render tables, v2 the `jobs` table, v3 the `jobs` rebuild for the cancelled state, v4
-`template_versions.sample_data`, v5 `jobs.pdfa`), by
+`template_versions.sample_data`, v5 `jobs.pdfa`, v6 `jobs.event_status`, v7 the retry and clean-up columns
+`attempts`, `interruptions`, `retry_at`, `sweep_at`), by
 `user_version`, snapshot before upgrading an existing file, no down migrations.
 
 ## Health endpoint
@@ -58,13 +59,24 @@ blocks and every 50 table rows; a single block is not interrupted). `MEDIA_TIMEO
 media call.
 
 ## Retry policy
-None for media: a failed media call fails the render (`MEDIA_ERROR` 502 or `RENDER_FAILED` 422); callers retry.
+Synchronous renders: none; a failed media call fails the render (`MEDIA_ERROR` 502 or `RENDER_FAILED` 422) and callers retry.
+Jobs: a temporary failure (media unreachable, timed out or answering 408/425/429/5xx; no free render thread within
+`RENDER_TIMEOUT_MS`) queues the job again after 10 s, 1, 5, 15 and 30 min, six tries in all. Everything else is final.
+A job found running at start was cut off by a crash: it runs again after a pause, and the third time it fails with
+`INTERRUPTED`, so one document cannot keep the process in a crash loop. Waiting jobs count toward `RENDER_QUEUE_MAX`.
+
+Leftover files: every upload of a job is tagged with the job id, and before it starts the job row notes when to look
+for leftovers (`sweep_at`, five minutes later). Only a successful job without an earlier doubtful upload clears the
+note. For the others, files in media that carry the tag and are not the job's result are deleted after the job
+finished; a failed removal is tried again every 15 minutes, the job row outlives its retention for that, and after
+seven days it is given up with an error in the log. Deleted files go to media's trash like any other.
+
 Completion events retry transient failures (network, 408/425/429/5xx) with backoff inside `COMPLETION_TIMEOUT_MS`;
 atc-webhook-out deduplicates by the event id sent as `Idempotency-Key`.
 
 ## Idempotency
-Rendering is deterministic for a version and data apart from the PDF creation date; `store: true`
-creates a new media file every time. `POST /v1/templates`, `POST /v1/templates/:name/versions` and
+Rendering is deterministic for a version and data apart from the PDF creation date (one second resolution) and the
+file id derived from it; `store: true` creates a new media file every time. `POST /v1/templates`, `POST /v1/templates/:name/versions` and
 `POST /v1/renders` and `POST /v1/renders/:id/cancel` honour `Idempotency-Key` (core `Idempotency`, 24 h, per API key and caller): a
 repeat replays the first answer instead of adding a version or queueing another job. Without the
 header a repeated template create is 409 and publishing a version always adds a number. The
@@ -79,7 +91,8 @@ Stop, replace `DB_PATH`, start. Forward migrations apply automatically.
 ## Metrics
 `render_templates`, `render_renders_24h{outcome}`, `render_failures_24h{code}`,
 `render_avg_ms_24h`, `render_pages_24h`, `render_bytes_24h` (database);
-`render_in_flight`, `render_busy_total`, `render_worker_events_total{event="killed|crashed|cancelled"}`, `render_process_uptime_seconds` (process-local).
+`render_in_flight`, `render_busy_total`, `render_worker_events_total{event="killed|crashed|cancelled"}`, `render_job_events_total{event="retried|interrupted|swept|sweep_failed"}`,
+`render_process_uptime_seconds` (process-local). Alert on a rising `interrupted` (a document kills the process).
 
 `audit_forward_enabled`, `audit_forward_events_total{result}`, `audit_forward_pending` and
 `audit_forward_refused_status` cover audit forwarding (process-local, reset on restart):

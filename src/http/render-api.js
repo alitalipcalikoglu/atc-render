@@ -221,6 +221,7 @@ export class RenderApi {
       reply.type('text/plain; version=0.0.4; charset=utf-8');
       return [
         ...(this.jobs ? ['# HELP render_jobs Asynchronous render jobs kept, by status.', '# TYPE render_jobs gauge', ...Object.entries({ queued: 0, running: 0, succeeded: 0, failed: 0, ...this.jobs.jobs.counts() }).map(([k, n]) => `render_jobs{status="${k}"} ${n}`)] : []),
+        ...(this.jobs ? ['# HELP render_job_events_total Jobs queued again after a temporary failure, jobs given up because the process died while they ran, files removed that a doubtful upload left in media, failed removals (process-local).', '# TYPE render_job_events_total counter', ...Object.entries(this.jobs.counters).map(([k, n]) => `render_job_events_total{event="${k}"} ${n}`)] : []),
         '# HELP render_templates Templates.',
         '# TYPE render_templates gauge',
         `render_templates ${st.templates}`,

@@ -24,11 +24,11 @@ after(async () => { await media.close(); rmSync(fontsDir, { recursive: true, for
 
 const layout = { blocks: [{ type: 'heading', text: 'Fatura {{no}}' }, { type: 'text', text: 'Şükran çiçek' }] };
 
-/** App with a running job runner. @param {Record<string, string>} [env] @param {{ fonts?: any }} [o] */
+/** App with a running job runner. @param {Record<string, string>} [env] @param {{ fonts?: any, now?: () => number }} [o] */
 async function system(env = {}, o = {}) {
   const t = await buildApp(media.url, env);
   if (o.fonts) t.renderer.fonts = o.fonts;
-  const jobs = new JobRunner({ jobs: new JobStore(t.db), service: t.service, log: { error: () => {} }, options: { jobConcurrency: t.config.limits.jobConcurrency, queueMax: t.config.limits.queueMax, jobRetentionMs: 3_600_000, maxDataBytes: t.config.limits.maxDataBytes, inlineMaxBytes: t.config.limits.inlineMaxBytes } });
+  const jobs = new JobRunner({ jobs: new JobStore(t.db), service: t.service, log: { error: () => {} }, ...(o.now ? { now: o.now } : {}), options: { jobConcurrency: t.config.limits.jobConcurrency, queueMax: t.config.limits.queueMax, jobRetentionMs: 3_600_000, maxDataBytes: t.config.limits.maxDataBytes, inlineMaxBytes: t.config.limits.inlineMaxBytes } });
   await t.app.close();
   const { RenderApi } = await import('../src/http/render-api.js');
   const app = await new RenderApi({ ...t, jobs, version: '0.0.0' }).build();
@@ -173,7 +173,8 @@ test('JobRunner: crash recovery requeues running jobs; BUSY requeues instead of 
   const j = jobs.submit({ template: 'r' }, 'console', 'console');
   store.claimNext(Date.now());
   assert.equal(store.get(j.id)?.status, 'running');
-  assert.equal(store.recover(), 1);
+  assert.deepEqual(store.interrupted().map((r) => [r.id, r.interruptions]), [[j.id, 0]]);
+  store.recover(j.id, Date.now());
   assert.equal(store.get(j.id)?.status, 'queued');
   service.active = service.limits.concurrency; // every slot taken by synchronous renders
   jobs.start();
@@ -266,4 +267,128 @@ test('JobStore: a late success or failure never overwrites a cancelled job', asy
   assert.equal(store.get(j.id)?.status, 'cancelled');
   assert.equal(store.cancel(j.id, Date.now()), false, 'a finished job is not cancelled again');
   await app.close();
+});
+
+/** A runner with a clock the test moves, a media fake of its own and one template. @param {Record<string, string>} [env] */
+async function moved(env = {}) {
+  const own = await fakeMedia();
+  const clock = { t: 1_800_000_000_000 };
+  const s = await system({ MEDIA_URL: own.url, ...env }, { now: () => clock.t });
+  s.service.create({ name: 'r', layout: /** @type {any} */ (layout) }, 'console');
+  return { ...s, own, clock, store: s.jobs.jobs, close: async () => { await s.jobs.stop(); await s.app.close(); await own.close(); } };
+}
+/** Until no job runs and no sweep is under way. @param {JobRunner} jobs */
+const idle = async (jobs) => { while (jobs.inFlight.size) await Promise.allSettled([...jobs.inFlight]); };
+
+test('regression: a job waits and runs again when media fails for the moment, and gives up after the last delay', async () => {
+  const s = await moved();
+  try {
+    s.own.state.uploadStatus = 503;
+    const j = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    await idle(s.jobs);
+    let view = (await s.app.inject({ url: `/v1/renders/${j.id}`, headers: bearer(RW_KEY) })).json().job;
+    assert.deepEqual([view.status, view.attempts, view.retryAt, view.error.code], ['queued', 1, new Date(s.clock.t + 10_000).toISOString(), 'MEDIA_ERROR']);
+    s.jobs.pump();
+    await idle(s.jobs);
+    assert.equal(s.store.get(j.id)?.attempts, 1, 'not before its time');
+    s.own.state.uploadStatus = 0;
+    s.clock.t += 10_000;
+    s.jobs.pump();
+    await idle(s.jobs);
+    view = (await s.app.inject({ url: `/v1/renders/${j.id}`, headers: bearer(RW_KEY) })).json().job;
+    assert.deepEqual([view.status, view.error, view.retryAt], ['succeeded', null, null]);
+
+    s.own.state.uploadStatus = 503;
+    const dead = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    await idle(s.jobs);
+    let tries = 1;
+    for (; tries < 20 && s.store.get(dead.id)?.status === 'queued'; tries++) {
+      s.clock.t = Number(s.store.get(dead.id)?.retry_at);
+      s.jobs.pump();
+      await idle(s.jobs);
+    }
+    assert.deepEqual([s.store.get(dead.id)?.status, tries, s.jobs.counters.retried], ['failed', 6, 6]);
+
+    s.own.state.uploadStatus = 413;
+    const refused = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    await idle(s.jobs);
+    assert.equal(s.store.get(refused.id)?.status, 'failed', 'a refusal is final');
+  } finally { await s.close(); }
+});
+
+test('regression: a job that is running every time the process dies is given up instead of queued for ever', async () => {
+  const s = await moved();
+  try {
+    await s.jobs.stop();
+    const j = s.jobs.submit({ template: 'r' }, 'console', 'console');
+    const starts = [];
+    for (let i = 0; i < 5; i++) {
+      s.clock.t += 3_600_000;
+      s.store.claimNext(s.clock.t); // the process dies while it runs
+      s.jobs.start();
+      const row = s.store.get(j.id);
+      starts.push([row?.status, row?.interruptions]);
+      await s.jobs.stop();
+    }
+    assert.deepEqual(starts.slice(0, 3), [['queued', 1], ['queued', 2], ['failed', 2]], 'queued after a pause, not at once');
+    assert.deepEqual([s.store.get(j.id)?.error_code, s.jobs.counters.interrupted], ['INTERRUPTED', 1]);
+  } finally { await s.close(); }
+});
+
+test('regression: a file media stored for a cancelled, timed out or crashed upload is deleted; the result of the job is not', async () => {
+  const s = await moved({ MEDIA_TIMEOUT_MS: '500' });
+  const later = async () => { s.clock.t += JobRunner.SWEEP_AFTER_MS; s.jobs.pump(); await idle(s.jobs); };
+  try {
+    // Cancelled while media has the file but has not answered yet.
+    s.own.state.silent = true;
+    const cancelled = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    for (let i = 0; i < 200 && s.own.state.stored.size === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    s.jobs.cancel(cancelled.id, 'console');
+    await idle(s.jobs);
+    assert.deepEqual([...s.own.state.stored.values()], [[cancelled.id]], 'media kept it');
+    s.own.state.listStatus = 503;
+    await later();
+    assert.deepEqual([s.own.state.stored.size, s.jobs.counters.sweep_failed], [1, 1]);
+    assert.equal(s.jobs.purge(), 0);
+    s.clock.t += 2 * 3_600_000;
+    assert.equal(s.jobs.purge(), 0, 'the job outlives its retention until media let go');
+    s.own.state.listStatus = 0;
+    await later();
+    assert.equal(s.own.state.stored.size, 0);
+    assert.equal(s.jobs.purge(), 1);
+
+    // Timed out, stored all the same, and successful at the second try.
+    const twice = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    await idle(s.jobs);
+    assert.deepEqual([s.store.get(twice.id)?.status, s.own.state.stored.size], ['queued', 1]);
+    s.own.state.silent = false;
+    s.clock.t += 10_000;
+    s.jobs.pump();
+    await idle(s.jobs);
+    assert.equal(s.own.state.stored.size, 2);
+    await later();
+    assert.deepEqual([...s.own.state.stored.keys()], [s.store.get(twice.id)?.file_id], 'only the result is left');
+
+    // The process died between the upload and the end of the job.
+    const crashed = s.jobs.submit({ template: 'r', store: true }, 'console', 'console');
+    await idle(s.jobs);
+    assert.equal(s.store.get(crashed.id)?.sweep_at, null, 'a clean upload leaves nothing to look for');
+    s.db.prepare("UPDATE jobs SET status = 'running', file_id = NULL, sweep_at = ? WHERE id = ?").run(s.clock.t, crashed.id);
+    await s.jobs.stop();
+    s.jobs.start();
+    s.clock.t += 10_000;
+    s.jobs.pump();
+    await idle(s.jobs);
+    await later();
+    assert.deepEqual([...s.own.state.stored.keys()], [s.store.get(twice.id)?.file_id, s.store.get(crashed.id)?.file_id]);
+  } finally { await s.close(); }
+});
+
+test('regression: a stored file that cannot be signed does not stay in media, for a synchronous render too', async () => {
+  const s = await moved();
+  try {
+    s.own.state.signStatus = 503;
+    const res = await s.app.inject({ method: 'POST', url: '/v1/render', headers: bearer(RW_KEY), payload: { template: 'r', store: true } });
+    assert.deepEqual([res.statusCode, res.json().error.code, s.own.state.uploads.length, s.own.state.stored.size], [502, 'MEDIA_ERROR', 1, 0]);
+  } finally { await s.close(); }
 });

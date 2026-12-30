@@ -96,14 +96,16 @@ export class RenderPool {
   }
 
   #pump() {
-    for (const slot of this.slots) {
-      if (slot.job || this.queue.length === 0) continue;
-      const next = /** @type {NonNullable<(typeof this.queue)[number]>} */ (this.queue.shift());
+    // A refused entry leaves its slot free, so the search starts over until the slots or the queue run out.
+    for (;;) {
+      const slot = this.slots.find((s) => !s.job);
+      const next = slot && this.queue.shift();
+      if (!next) return;
       const left = next.payload.deadline - Date.now();
       if (left <= 0) {
         this.stats.expired += 1;
         RenderPool.#release(next);
-        next.reject(new RenderError('RENDER_TIMEOUT', `render waited for a free thread past RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`));
+        next.reject(new RenderError('RENDER_TIMEOUT', `render waited for a free thread past RENDER_TIMEOUT_MS (${this.limits.renderTimeoutMs})`, undefined, { transient: true }));
         continue;
       }
       const id = this.nextId++;

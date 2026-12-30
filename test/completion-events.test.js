@@ -195,7 +195,7 @@ test('eventStatus: disabled without targets; pending while queued and on a cut-o
     // A process that died after the job finished but before the event was delivered: the next start marks it failed.
     s.db.prepare("UPDATE jobs SET status = 'succeeded', finished_at = 1 WHERE id = ?").run(queued.id);
     const store = new JobStore(s.db);
-    store.recover();
+    store.loseEvents();
     assert.equal(store.get(queued.id)?.event_status, 'failed');
     store.eventStatus(queued.id, 'sent');
     assert.equal(store.get(queued.id)?.event_status, 'failed', 'only a pending status takes an outcome');

@@ -31,12 +31,14 @@ export class RenderError extends Error {
    * @param {keyof typeof RenderError.STATUS} code
    * @param {string} message
    * @param {Record<string, unknown>} [details]  `block` names the failing block path, e.g. `blocks[3].rows`.
+   * @param {{ transient?: boolean }} [o]  `transient`: the same render may succeed later (a busy pool, media down), so a job tries again.
    */
-  constructor(code, message, details) {
+  constructor(code, message, details, { transient = false } = {}) {
     super(message);
     this.name = 'RenderError';
     this.code = code;
     this.statusCode = RenderError.STATUS[code];
     this.details = details;
+    this.transient = transient;
   }
 }
