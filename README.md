@@ -107,11 +107,12 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `FONTS_DIR` | empty | Directory of extra TrueType/OpenType families (`<Family>.ttf` or `-Regular`, optional `-Bold`, `-Italic`, `-BoldItalic`); a layout picks one with `page.font`. Every file is opened at startup; a broken one fails startup |
 | `DB_PATH`, `DB_BACKUP_DIR`, `BODY_LIMIT`, `RATE_LIMIT_MAX` | `./data/render.db`, –, `4194304`, `600` | |
 | `PREVIEW_RATE_LIMIT_MAX` | `60` | Template previews (`POST /v1/templates/:name/preview`) per minute per key, on top of `RATE_LIMIT_MAX` |
-| `TRUST_PROXY`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `LOG_LEVEL` | | As in every service |
+| `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of this service that append to `X-Forwarded-For`; behind atc-gateway `1` plus the gateway's own `TRUST_PROXY_HOPS`. The former `TRUST_PROXY` is refused at startup |
+| `TLS_CERT_PATH`, `TLS_KEY_PATH`, `LOG_LEVEL` | | As in every service |
 | `AUDIT_URL`, `AUDIT_API_KEY` | empty | Forward audit events (both or neither) |
 | `AUDIT_DRAIN_MS` | `5000` | Shutdown budget for delivering the audit backlog (`30s` and the other duration forms are accepted). The force-exit budget is `RENDER_TIMEOUT_MS` + `MEDIA_TIMEOUT_MS` + `COMPLETION_TIMEOUT_MS` (only with completion events configured) + `AUDIT_DRAIN_MS` + 5 000 (35 000 ms by default, 40 000 ms with completion events); PM2 `kill_timeout` (45 000) must exceed it, see [docs/READINESS.md](docs/READINESS.md) |
 | `COMPLETION_WEBHOOK_URL`, `COMPLETION_WEBHOOK_SECRET` | empty | Signed POST of job completion events to one receiver (both or neither; secret ≥ 32 characters). https only (http with `ALLOW_INSECURE_URLS=true`), no credentials in the URL |
-| `COMPLETION_WEBHOOK_ALLOWED_HOSTS`, `COMPLETION_WEBHOOK_ALLOW_PRIVATE` | the URL's host, `false` | Host allowlist (exact or parent domain) the webhook URL must match; private and loopback addresses only with `ALLOW_PRIVATE=true` (an internal receiver). The resolved address is checked and pinned at every delivery |
+| `COMPLETION_WEBHOOK_ALLOWED_HOSTS`, `COMPLETION_WEBHOOK_ALLOW_PRIVATE` | the URL's host, `false` | Host allowlist (exact or parent domain) the webhook URL must match; private and loopback addresses only with `ALLOW_PRIVATE=true` (an internal receiver), link-local and cloud metadata addresses never. The resolved address is checked and pinned at every delivery |
 | `WEBHOOK_OUT_URL`, `WEBHOOK_OUT_API_KEY` | empty | atc-webhook-out to publish job completion events through (`POST /v1/events`, a `publish`-role key; both or neither) |
 | `COMPLETION_TIMEOUT_MS` | `5000` | Budget of one completion announcement, every target, retry and address lookup together (1 000–60 000; duration forms accepted) |
 

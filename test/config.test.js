@@ -27,3 +27,10 @@ test('Config: rejects bad input', () => {
   bad({ MAX_IMAGE_PIXELS: '10' }, /MAX_IMAGE_PIXELS/);
   bad({ TLS_CERT_PATH: '/c.pem' }, /must be set together/);
 });
+
+test('Config: TRUST_PROXY_HOPS counts the proxies in front, a leftover TRUST_PROXY stops the start', () => {
+  const load = (/** @type {Record<string, string>} */ o) => Config.fromEnv(testEnv('http://127.0.0.1:9', o));
+  assert.equal(load({}).trustProxyHops, 0);
+  assert.equal(load({ TRUST_PROXY_HOPS: '2' }).trustProxyHops, 2);
+  for (const [name, value] of [['TRUST_PROXY', 'true'], ['TRUST_PROXY', 'false'], ['TRUST_PROXY_HOPS', '11'], ['TRUST_PROXY_HOPS', 'true']]) assert.throws(() => load({ [name]: value }), ConfigError);
+});

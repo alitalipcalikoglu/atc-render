@@ -90,7 +90,7 @@ Fastify request logs with request id and trace context, `authorization` redacted
 never logged.
 
 ## Tracing
-`X-Request-Id` accepted (up to 128 characters) or generated; `traceparent` continued when `TRUST_PROXY=true`.
+`X-Request-Id` accepted (up to 128 characters) or generated; `traceparent` continued when `TRUST_PROXY_HOPS` is above 0.
 
 ## Security model
 Bearer keys: `read` renders, `write` manages templates and previews. Layouts are validated against
