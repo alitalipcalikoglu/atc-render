@@ -213,13 +213,20 @@ export class Renderer {
           const value = TemplateText.fill(item.value, [data]);
           doc.fontSize(base);
           const left = doc.page.margins.left;
+          const pageHeight = doc.page.height - doc.page.margins.top - doc.page.margins.bottom;
+          // Right-to-left: the label column sits on the right.
+          const lx = dir === 'rtl' ? left + width - lw : left;
+          const vx = dir === 'rtl' ? left : left + lw + Renderer.PAD * 2;
+          const lr = [{ text: label, face: 'sans-bold', color: '#444444' }];
+          const vr = [{ text: value || ' ', face: 'sans', color: '#111111' }];
+          // Taller than a page: it starts right here and goes on in its columns, page after page.
+          const long = () => {
+            ctx.flow.columns([{ runs: lr, x: lx, width: lw }, { runs: vr, x: vx, width: vw }], { size: base, direction: dir });
+            doc.y += 4;
+          };
           if (Renderer.#complex(ctx, dir, [{ text: label, face: 'sans-bold' }, { text: value }])) {
-            // Right-to-left: the label column sits on the right.
-            const lx = dir === 'rtl' ? left + width - lw : left;
-            const vx = dir === 'rtl' ? left : left + lw + Renderer.PAD * 2;
-            const lr = [{ text: label, face: 'sans-bold', color: '#444444' }];
-            const vr = [{ text: value || ' ', face: 'sans', color: '#111111' }];
             const h = Math.max(ctx.flow.height(lr, { width: lw, size: base, direction: dir }), ctx.flow.height(vr, { width: vw, size: base, direction: dir }));
+            if (h > pageHeight) { long(); continue; }
             Renderer.#ensure(doc, h + 4);
             const y = doc.y;
             ctx.flow.box(lr, { x: lx, y, width: lw, size: base, direction: dir });
@@ -228,6 +235,7 @@ export class Renderer {
             continue;
           }
           const h = Math.max(doc.font('sans-bold').heightOfString(label, { width: lw }), doc.font('sans').heightOfString(value || ' ', { width: vw }));
+          if (h > pageHeight) { long(); continue; }
           Renderer.#ensure(doc, h + 4);
           const y = doc.y;
           doc.font('sans-bold').fillColor('#444444').text(label, left, y, { width: lw });

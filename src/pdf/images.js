@@ -1,3 +1,4 @@
+import { createInflate } from 'node:zlib';
 import { RenderError } from '../domain/errors.js';
 
 /**
@@ -70,6 +71,60 @@ export class ImageLoader {
     return { alpha: false, cmyk: false };
   }
 
+  /** Samples per pixel by PNG colour type. */
+  static CHANNELS = Object.freeze(/** @type {Record<number, number>} */ ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }));
+
+  /** The seven interlace passes: first column, first row, column step, row step. */
+  static ADAM7 = Object.freeze([[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]);
+
+  /**
+   * The compressed pixel data of a PNG and the size its header says it unpacks to, or null when the
+   * file is malformed. Exactly one header, in front: a second one would replace the size checked here.
+   * @param {Buffer} b @returns {{ data: Buffer[], size: number }|null}
+   */
+  static pngData(b) {
+    /** @type {Buffer[]} */ const data = [];
+    let size = -1;
+    for (let i = 8; i + 12 <= b.length;) {
+      const len = b.readUInt32BE(i);
+      const name = b.toString('latin1', i + 4, i + 8);
+      const at = i + 8;
+      if (at + len + 4 > b.length || (name === 'IHDR') !== (i === 8)) return null;
+      if (name === 'IHDR') {
+        const channels = ImageLoader.CHANNELS[b[at + 9]];
+        if (len !== 13 || !channels || b[at + 12] > 1) return null;
+        const bits = channels * b[at + 8];
+        const pass = (/** @type {number} */ w, /** @type {number} */ h) => (w > 0 && h > 0 ? h * (1 + Math.ceil((w * bits) / 8)) : 0);
+        const [w, h] = [b.readUInt32BE(at), b.readUInt32BE(at + 4)];
+        size = b[at + 12] === 0 ? pass(w, h) : ImageLoader.ADAM7.reduce((sum, [x, y, dx, dy]) => sum + pass(Math.ceil((w - x) / dx), Math.ceil((h - y) / dy)), 0);
+      } else if (name === 'IDAT') data.push(b.subarray(at, at + len));
+      else if (name === 'IEND') return data.length ? { data, size } : null;
+      i = at + len + 4;
+    }
+    return null;
+  }
+
+  /**
+   * Unpack pixel data once without keeping it, and stop at the first byte over `size`: the PDF writer
+   * unpacks it whole in memory, and what a small file unpacks to is not bound by its pixel count.
+   * @param {{ data: Buffer[], size: number }} png @param {AbortSignal} signal
+   * @returns {Promise<'ok'|'over'|'damaged'>}
+   */
+  static unpacks({ data, size }, signal) {
+    return new Promise((resolve, reject) => {
+      let seen = 0;
+      const inflate = createInflate();
+      const stop = () => { inflate.destroy(); reject(signal.reason); };
+      const done = (/** @type {'ok'|'over'|'damaged'} */ result) => { signal.removeEventListener('abort', stop); inflate.destroy(); resolve(result); };
+      inflate.on('data', (/** @type {Buffer} */ c) => { seen += c.length; if (seen > size) done('over'); });
+      inflate.on('end', () => done('ok'));
+      inflate.on('error', () => done('damaged'));
+      signal.addEventListener('abort', stop, { once: true });
+      if (signal.aborted) stop();
+      else inflate.end(Buffer.concat(data));
+    });
+  }
+
   /** @param {Buffer} b */
   static kind(b) {
     if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
@@ -102,6 +157,12 @@ export class ImageLoader {
       const dim = ImageLoader.dimensions(bytes, kind);
       if (!dim) throw new RenderError('IMAGE_UNSUPPORTED', 'image header is unreadable', { block: path });
       if (dim.width * dim.height > this.limits.maxImagePixels) throw new RenderError('IMAGE_TOO_LARGE', `image is ${dim.width}x${dim.height} pixels, over MAX_IMAGE_PIXELS (${this.limits.maxImagePixels})`, { block: path, width: dim.width, height: dim.height });
+      if (kind === 'png') {
+        const png = ImageLoader.pngData(bytes);
+        const state = png ? await ImageLoader.unpacks(png, signal) : 'damaged';
+        if (state === 'damaged') throw new RenderError('IMAGE_UNSUPPORTED', 'the PNG is damaged', { block: path });
+        if (state === 'over') throw new RenderError('IMAGE_TOO_LARGE', 'the PNG unpacks to more data than its size in pixels needs', { block: path });
+      }
       total += bytes.length;
       if (total > this.limits.maxTotalImageBytes) throw new RenderError('IMAGE_TOO_LARGE', `images exceed ${this.limits.maxTotalImageBytes} bytes per document`, { block: path });
       out.set(path, bytes);

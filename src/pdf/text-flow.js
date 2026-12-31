@@ -383,4 +383,24 @@ export class TextFlow {
     doc.x = doc.page.margins.left;
     doc.y = y;
   }
+
+  /**
+   * Draw texts side by side from the current `doc.y`; each continues in its own column on as many pages
+   * as it needs. Leaves `doc.y` below the longest one.
+   * @param {{ runs: Run[], x: number, width: number }[]} columns @param {Omit<FlowOptions, 'width'>} o
+   */
+  columns(columns, o) {
+    const doc = this.doc;
+    const laid = columns.map((c) => ({ ...c, ...this.layout(c.runs, { ...o, width: c.width }) }));
+    const lineHeight = Math.max(...laid.map((c) => c.lineHeight));
+    const count = Math.max(...laid.map((c) => c.lines.length));
+    let y = doc.y;
+    for (let i = 0; i < count; i++) {
+      if (y + lineHeight > doc.page.height - doc.page.margins.bottom && y > doc.page.margins.top) { doc.addPage(); y = doc.page.margins.top; }
+      for (const c of laid) if (i < c.lines.length) this.#draw(c.lines[i], c.x, y, { ...o, width: c.width });
+      y += lineHeight;
+    }
+    doc.x = doc.page.margins.left;
+    doc.y = y;
+  }
 }

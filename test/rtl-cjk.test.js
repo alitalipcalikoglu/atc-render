@@ -226,3 +226,24 @@ test('justify: a line without anywhere to stretch keeps the start edge', () => {
   assert.equal(first.length, 1, 'one unbreakable word on the first line');
   close(first[0].x + first[0].width, 80, 'right-aligned, not stretched');
 });
+
+test('keyValue: a value taller than a page continues on the next pages, in any script, without a blank page before it', async () => {
+  const { renderer } = testSystem(media.url);
+  /** @type {[string, 'ltr'|'rtl', (s: string) => string][]} */
+  const cases = [['word', 'ltr', (s) => s], ['מילה', 'rtl', rev]];
+  for (const [word, direction, drawn] of cases) {
+    const value = Array.from({ length: 2500 }, (_, i) => `${word}${i}`).join(' ');
+    const layout = { page: { direction }, blocks: [{ type: 'text', text: '#first' }, { type: 'keyValue', items: [{ label: 'L', value }, { label: '#second', value: '#next' }] }] };
+    const { pdf, pages } = await renderer.render(layout, {});
+    const texts = PdfText.pages(pdf);
+    assert.equal(texts.length, pages);
+    assert.ok(pages > 1);
+    assert.ok(texts[0].includes('first') && texts[0].includes(drawn(word)), 'starts under the block before it');
+    assert.ok(texts[pages - 1].includes('second') && texts[pages - 1].includes('next') && texts[pages - 1].includes(drawn(word)), 'the next row follows on the page the value ends on');
+    const flat = texts.join(' ');
+    const missing = Array.from({ length: 2500 }, (_, i) => i).filter((i) => !flat.includes(`${i}`));
+    assert.deepEqual(missing, []);
+    const below = [...pdf.toString('latin1').matchAll(/1 0 0 1 [\d.-]+ (-?[\d.]+) Tm/g)].filter((m) => Number(m[1]) < 0);
+    assert.equal(below.length, 0, 'nothing is drawn below the page');
+  }
+});

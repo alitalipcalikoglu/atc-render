@@ -87,4 +87,4 @@ Markup is applied to the layout text before placeholders are filled, so data con
 
 - A `text` block needs `text` or `runs`; an `image` exactly one of `fileId` and `data`.
 - There is no arithmetic or number formatting: send values formatted (`"1.250,00 ₺"`).
-- A table row taller than a page is an error (`RENDER_FAILED`, `blocks[n].rows[i]`).
+- A table row taller than a page is an error (`RENDER_FAILED`, `blocks[n].rows[i]`). A `keyValue` value taller than a page is not: it continues in its column on the next pages.

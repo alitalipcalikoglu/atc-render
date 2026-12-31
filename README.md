@@ -98,7 +98,7 @@ All configuration is environment variables; [.env.example](.env.example) documen
 | `MEDIA_TIMEOUT_MS`, `DOWNLOAD_TTL_SEC` | `10000`, `300` | Per media call; signed URL lifetime for stored renders |
 | `MAX_PAGES`, `MAX_TABLE_ROWS` | `50`, `5000` | Per document, per table |
 | `MAX_DATA_BYTES`, `MAX_LAYOUT_BYTES` | `262144`, `131072` | JSON size of data and of a layout |
-| `MAX_IMAGES`, `MAX_IMAGE_BYTES`, `MAX_TOTAL_IMAGE_BYTES`, `MAX_IMAGE_PIXELS` | `20`, `2097152`, `10485760`, `25000000` | Image caps per document; the pixel cap (width x height, read from the PNG/JPEG header) bounds decoding memory, which the byte caps alone do not |
+| `MAX_IMAGES`, `MAX_IMAGE_BYTES`, `MAX_TOTAL_IMAGE_BYTES`, `MAX_IMAGE_PIXELS` | `20`, `2097152`, `10485760`, `25000000` | Image caps per document; the pixel cap (width x height, read from the PNG/JPEG header) bounds decoding memory, which the byte caps alone do not; a PNG that unpacks to more than its header needs is refused |
 | `MAX_PDF_BYTES` | `20971520` | Output cap |
 | `RENDER_TIMEOUT_MS`, `RENDER_CONCURRENCY` | `15000`, `4` | Per render; parallel renders (more answer 429) |
 | `RENDER_WORKERS` | `2` | Worker threads that draw PDFs (`0` = in the main thread). Drawing never blocks health checks or other requests, and a worker whose render outlives `RENDER_TIMEOUT_MS` (plus a second) is killed and replaced |

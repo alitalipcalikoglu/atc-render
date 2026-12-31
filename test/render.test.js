@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
 import { RenderError } from '../src/domain/errors.js';
 import { ImageLoader } from '../src/pdf/images.js';
 import { TemplateText } from '../src/domain/template-text.js';
@@ -191,4 +192,25 @@ test('templates: a version pinned by a queued job survives the prune', async () 
   assert.ok(t.templates.version('inv', 1), 'v1 is pinned by the queued job');
   t.service.publish('inv', { layout }, 'tester'); // v4: prunes v2, keeps v1
   assert.deepEqual([t.templates.version('inv', 1) !== undefined, t.templates.version('inv', 2) !== undefined], [true, false]);
+});
+
+test('images: a PNG may not unpack to more than its header says; interlaced and small-depth ones are measured right', async () => {
+  const t = testSystem(media.url);
+  const loader = new ImageLoader({ media: null, limits: t.config.limits });
+  const load = (/** @type {Buffer} */ b) => loader.load([{ block: { type: 'image', data: b.toString('base64') }, path: 'blocks[0]' }], new AbortController().signal);
+  const chunk = (/** @type {string} */ name, /** @type {Buffer} */ data) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(name, 4, 'latin1'); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, crc]); };
+  const header = (/** @type {number} */ w, /** @type {number} */ h, /** @type {number} */ bits, /** @type {number} */ type, /** @type {number} */ interlace) => { const b = Buffer.alloc(13); b.writeUInt32BE(w); b.writeUInt32BE(h, 4); b[8] = bits; b[9] = type; b[12] = interlace; return chunk('IHDR', b); };
+  const png = (/** @type {Buffer[]} */ ...chunks) => Buffer.concat([PNG.subarray(0, 8), ...chunks, chunk('IEND', Buffer.alloc(0))]);
+  const pixels = (/** @type {number} */ n) => chunk('IDAT', deflateSync(Buffer.alloc(n)));
+
+  await assert.rejects(load(png(header(1, 1, 8, 6, 0), pixels(50_000_000))), fails('IMAGE_TOO_LARGE'));
+  await assert.rejects(load(png(header(1, 1, 8, 6, 0), header(1000, 1000, 8, 6, 0), pixels(5))), fails('IMAGE_UNSUPPORTED'), 'a second header');
+  await assert.rejects(load(png(header(1, 1, 8, 6, 0), chunk('IDAT', Buffer.from('no zlib')))), fails('IMAGE_UNSUPPORTED'));
+  // 9x9 at 1 bit: 9 rows of 1 + 2 bytes; interlaced: the passes are 2x2, 1x2, 3x1, 2x3, 5x2, 4x5 and 9x4 pixels.
+  for (const [interlace, bytes] of [[0, 27], [1, 4 + 4 + 2 + 6 + 4 + 10 + 12]]) {
+    assert.equal((await load(png(header(9, 9, 1, 0, interlace), pixels(bytes)))).size, 1);
+    await assert.rejects(load(png(header(9, 9, 1, 0, interlace), pixels(bytes + 1))), fails('IMAGE_TOO_LARGE'));
+  }
+  const drawn = await t.renderer.render({ blocks: [{ type: 'image', data: png(header(9, 9, 1, 0, 1), pixels(42)).toString('base64') }] }, {});
+  assert.ok(drawn.pdf.length > 0);
 });
